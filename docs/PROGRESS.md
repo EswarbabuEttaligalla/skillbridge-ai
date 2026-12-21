@@ -272,3 +272,24 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   list identical to local `git ls-files`, default branch `main`,
   repository visibility PUBLIC at time of upload.
 - Neon deployment not started, per Eswar's instruction.
+
+## 21 Dec 2026 — CI first run findings + secure Neon migration workflow
+
+- Repository made private by Eswar; Neon password reset by Eswar after the
+  earlier chat exposure (new credentials held only by Eswar).
+- First CI runs: backend `alembic upgrade head` against real PostgreSQL
+  **succeeded** (all 3 migrations), but downgrade -> re-upgrade failed with
+  `DuplicateObject: type "evidencetype" already exists` — downgrades did not
+  drop PostgreSQL enum types. Fixed in both migrations that create enums
+  (`evidencetype`, `role`); SQLite upgrade/downgrade/upgrade cycle retested
+  OK locally. Frontend CI job failed starting Vitest workers on Node 20
+  (undici incompatibility; tests pass locally on Node 24) — CI bumped to
+  Node 22 LTS, to be confirmed by the next CI run.
+- Secure Neon migration path prepared: `.github/workflows/migrate-neon.yml`
+  (manual `workflow_dispatch` only) reads the DIRECT connection string from
+  the `NEON_DIRECT_DATABASE_URL` GitHub Actions secret, converts the scheme
+  to `postgresql+psycopg://`, rejects pooled strings, aborts if unmanaged
+  existing tables are found, runs only `alembic upgrade head`, then verifies
+  `alembic current` and expected tables. The credential never enters chat,
+  git, or workspace files. Awaiting Eswar adding the secret in GitHub UI;
+  Neon connection/migration not yet executed.

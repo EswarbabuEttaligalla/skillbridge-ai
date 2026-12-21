@@ -409,3 +409,6 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_assessment_questions_category'), table_name='assessment_questions')
     op.drop_table('assessment_questions')
     # ### end Alembic commands ###
+    # PostgreSQL enum types are not dropped with their table; without this,
+    # downgrade -> upgrade fails with DuplicateObject (found in CI 21 Dec 2026).
+    sa.Enum(name="evidencetype").drop(op.get_bind(), checkfirst=True)

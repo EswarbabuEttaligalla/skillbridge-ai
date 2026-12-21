@@ -1,0 +1,96 @@
+name: Migrate Neon database
+
+# Manual only. The Neon DIRECT connection string is supplied exclusively via
+# the NEON_DIRECT_DATABASE_URL repository secret (Settings -> Secrets and
+# variables -> Actions). It is never printed; GitHub also masks secret values
+# in logs. This workflow only runs `alembic upgrade head` plus read-only
+# verification. It never downgrades or deletes data, and it aborts if it
+# finds existing tables that Alembic does not manage.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrate-neon
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Run Alembic migrations against Neon and verify
+        env:
+          NEON_DIRECT_DATABASE_URL: ${{ secrets.NEON_DIRECT_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          raw = os.environ.get("NEON_DIRECT_DATABASE_URL", "").strip()
+          if not raw:
+              sys.exit("NEON_DIRECT_DATABASE_URL secret is not set. "
+                       "Add it in Settings -> Secrets and variables -> Actions.")
+          if "-pooler." in raw:
+              sys.exit("This looks like the POOLED Neon string. Migrations need "
+                       "the DIRECT string (host without '-pooler').")
+          # Project expects psycopg 3: postgresql+psycopg://
+          url = raw
+          if url.startswith("postgresql://"):
+              url = "postgresql+psycopg://" + url[len("postgresql://"):]
+          elif url.startswith("postgres://"):
+              url = "postgresql+psycopg://" + url[len("postgres://"):]
+          elif not url.startswith("postgresql+psycopg://"):
+              sys.exit("Unrecognised connection string scheme; expected postgresql://")
+          os.environ["DATABASE_URL"] = url
+
+          from sqlalchemy import create_engine, inspect, text
+
+          engine = create_engine(url)
+          with engine.connect() as conn:
+              print("Connection OK, SELECT 1 ->",
+                    conn.execute(text("SELECT 1")).scalar())
+              print("PostgreSQL version ->",
+                    conn.execute(text("SHOW server_version")).scalar())
+          tables_before = set(inspect(engine).get_table_names())
+          print(f"Tables before migration: {len(tables_before)}")
+          if tables_before and "alembic_version" not in tables_before:
+              sys.exit("Existing tables found but no alembic_version table. "
+                       "Aborting without modifying anything; investigate first.")
+
+          def alembic(*args):
+              print("+ alembic", *args, flush=True)
+              subprocess.run([sys.executable, "-m", "alembic", *args],
+                             check=True, env=os.environ)
+
+          alembic("upgrade", "head")
+          alembic("current")
+
+          tables = sorted(inspect(engine).get_table_names())
+          print(f"Tables after migration: {len(tables)}")
+          for name in tables:
+              print(" -", name)
+          expected = {
+              "alembic_version", "users", "institutions", "departments",
+              "student_profiles", "resumes", "job_descriptions",
+              "skills", "career_roles", "student_skills",
+              "assessment_questions", "assessment_attempts",
+              "roadmaps", "projects", "interviews",
+              "conversations", "knowledge_chunks",
+          }
+          missing = expected - set(tables)
+          if missing:
+              sys.exit(f"Migration incomplete; missing tables: {sorted(missing)}")
+          print("All expected tables present. Migration verified.")
+          PY
