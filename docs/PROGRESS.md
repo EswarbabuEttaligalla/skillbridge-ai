@@ -252,3 +252,23 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   connection has been tested yet**; status remains untested until the
   migration + `SELECT 1` verification commands are run with real
   credentials.
+
+## 21 Dec 2026 — GitHub upload completed and verified
+
+- Project root: `~/workspace/skillbridge-ai/` (Muse workspace, not Eswar's
+  local computer). Git initialised on `main`; remote
+  https://github.com/EswarbabuEttaligalla/skillbridge-ai was checked first
+  and found empty, so no remote content was overwritten.
+- Secret scan before commit: no API keys/tokens/private keys/credential
+  URLs in committable files; only `.env.example` templates. `.gitignore`
+  hardened (env files, keys, venv, node_modules, dist, databases,
+  `private_storage/`, caches). Local test DBs and uploaded-resume storage
+  excluded.
+- Initial commit `c555a9b110c94d6755b80342eb3fa39a1de4f2c7` (119 files)
+  pushed to `origin/main` after Eswar completed GitHub device-flow login
+  (including the extra `workflow` scope GitHub requires for
+  `.github/workflows/ci.yml`).
+- Push verified via GitHub API: remote tree has exactly 119 blobs, file
+  list identical to local `git ls-files`, default branch `main`,
+  repository visibility PUBLIC at time of upload.
+- Neon deployment not started, per Eswar's instruction.
