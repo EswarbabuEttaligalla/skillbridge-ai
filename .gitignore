@@ -1,0 +1,38 @@
+# Secrets and environment files (never commit real credentials)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / frontend build
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# Databases and local data
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+backend/private_storage/
+private_storage/
+
+# Logs, OS and editor files
+*.log
+.DS_Store
+.idea/
+.vscode/

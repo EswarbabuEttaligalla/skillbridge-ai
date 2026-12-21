@@ -1,0 +1,254 @@
+# SkillBridge AI — Progress
+
+## 21 Dec 2026 — Phase 0 + Phase 1 delivered, awaiting approval for Phase 2
+
+Repository inspection: workspace was empty; new monorepo created at `skillbridge-ai/`.
+
+### Implemented (Phase 1)
+
+- FastAPI backend: auth (register/login/refresh-rotation/logout, email verification,
+  forgot/reset/change password), Argon2id hashing, JWT access tokens, hashed rotating
+  refresh tokens in httpOnly cookies, auth rate limiting, audit logging.
+- RBAC for student / placement officer / college admin / platform admin; public
+  registration creates students only; staff created by authorised admins.
+- Institutions, departments, memberships; tenant isolation enforced in the service layer
+  (staff see only their institution's students; unauthorised student lookups return 404).
+- Student profile (education, graduation year, target roles, study hours, links,
+  department) with completeness computed from real fields; staff student listing with search.
+- Account data export (JSON) and password-confirmed deletion.
+- Alembic initial migration (`ca849506bf22`); PostgreSQL-ready config, SQLite dev/test only;
+  Docker Compose with pgvector PostgreSQL + Redis + backend; platform-admin seed script.
+- React/TypeScript/Vite/Tailwind frontend: login/register/forgot-password, role-aware
+  layout and navigation, student dashboard (real profile data only), profile editor with
+  target-role picker, staff students table, institution/department management, settings
+  (export/change password/delete), honest phase-labelled empty states for later modules.
+
+### Tests actually executed
+
+- Backend: `pytest tests -q` → **13 passed** (auth flows, verification/reset single-use,
+  refresh rotation/logout, RBAC, cross-institution isolation, profile validation,
+  export/delete). Two deprecation warnings from Starlette/FastAPI, no failures.
+- Frontend: `npm run build` (TypeScript + Vite) → **passed**.
+- Live smoke test: migrated a fresh DB, booted Uvicorn, `GET /health` OK, registered a
+  student and fetched their profile successfully.
+
+### Known issues / deliberate Phase 1 limits
+
+- No email provider yet: verification/reset tokens are issued and stored hashed, and only
+  surfaced in API responses in development with `EXPOSE_DEV_TOKENS=true` (Phase 9 wires email).
+- Auth rate limiting is in-memory per process; move to Redis before multi-instance deploy.
+- Students cannot link to an institution after registering without a code; institution
+  onboarding/invite flow is Phase 8 (admins can already create staff; students join with a code).
+- No PostgreSQL/Docker available in the build environment, so the migration was verified
+  against SQLite; the same migration targets PostgreSQL via `DATABASE_URL` in production.
+- Frontend component tests not yet added; backend API tests + typechecked build cover Phase 1.
+
+### Next step (needs approval)
+
+Phase 2 — Resume intelligence: validated PDF/DOCX upload to object storage, PyMuPDF/docx
+extraction, structured parsing, evidence-labelled skills, resume analysis, JD comparison.
+
+## 21 Dec 2026 — Phase 1 refinement & hardening (Phase 2 not started)
+
+Full audit in `docs/PHASE1_AUDIT.md`. Baseline before changes: 13 backend tests,
+TypeScript check and production build all passing.
+
+### Fixed / added
+
+- Auth: password policy (length, letter+number, common/personal rejection, confirmation
+  in UI), timing-equalised login, Argon2id OWASP parameters + rehash-on-login,
+  provider-independent email service (console provider; no delivery claimed),
+  resend-verification endpoint, session list/revoke/revoke-all, reset-password and
+  verify-email frontend pages, password-visibility controls.
+- Security/platform: production config fails fast on unsafe defaults (dev JWT secret,
+  SQLite, insecure cookies, dev tokens), security headers, request IDs, secret-free
+  structured logging, global error handlers, DB-aware health check, API docs off in prod.
+- Profile: specialisation, academic year/semester, primary/secondary target roles
+  (catalogue-validated), preferred domains/interests, learning format/goals/duration,
+  photo URL; URL/phone validation; DB check constraints; unsaved-changes handling.
+- Institutions: private rotatable join codes (hidden from non-managers), students can
+  join after registration, institution/department editing, department-name uniqueness,
+  staff list/create/remove with deactivation rules and audit entries.
+- API: paginated student listing with total/sort/department filter; duplicate-row fix.
+- Frontend: mobile drawer navigation, header + profile menu, verification banner,
+  student detail page for staff, pagination + department filter, staff management UI,
+  accessible modal dialogs (delete account, remove staff), error boundary, typed API
+  service layer, focus indicators, skip link, reduced-motion support.
+
+### Verification (actually executed)
+
+- Backend: `pytest` → **22 passed** (13 original + 9 refinement tests).
+- Ruff lint → all checks passed; Ruff format check → 28 files formatted.
+- Frontend: Vitest → **5 passed** (auth forms, layout/role nav/mobile menu, dashboard);
+  TypeScript check passed; production build passed.
+- Migration `42838e7d042a`: upgrade → downgrade → upgrade cycle OK on a fresh DB.
+- Live smoke test: health (with DB status), registration, expanded profile update,
+  sessions endpoint — all OK.
+
+### Remaining limitations
+
+- Email provider not yet connected (console only); verification/reset links are only
+  surfaced in development. Real provider + delivery verification is Phase 9.
+- Auth rate limiting remains in-memory per process; Redis before multi-instance deploy.
+- Registration duplicate-email 409 enumerates accounts (rate-limited, documented
+  trade-off; login/forgot-password are generic).
+- Migration verified on SQLite; no PostgreSQL/Docker in this environment.
+- No independent security assessment has been performed; this is an internal review.
+
+## 21 Dec 2026 — Phases 2-9 implemented end-to-end
+
+Authorised by Eswar to proceed through all remaining phases without inter-phase approval.
+Phase 1 functionality preserved; baseline re-verified (22 backend tests) before changes.
+
+### Implemented
+
+- Phase 2: private resume storage, PDF/DOCX upload validation, PyMuPDF/python-docx
+  extraction, section-aware parsing, alias-aware skill evidence, quality analysis,
+  job descriptions, explainable resume-JD comparison, Celery worker + sync fallback.
+- Phase 3: 48-skill taxonomy, 11 career roles with weighted editable requirements,
+  five evidence types, adaptive assessments (MCQ/coding/SQL/concept/scenario) with
+  sandboxed execution, deterministic explainable skill-gap engine, radar/bar charts.
+- Phase 4: gap-driven roadmaps bounded by weekly hours, official-doc resources,
+  daily/weekly tasks, progress tracking, regeneration.
+- Phase 5: 13-category interview simulator, explicit rubrics, sandbox-judged coding,
+  history and trend chart.
+- Phase 6: 15-project catalogue ranked by gap overlap, save/start/complete with
+  GitHub evidence, project-evidenced skills.
+- Phase 7: TF-IDF RAG over catalogue + owner-scoped student records, grounded answers
+  with citations, persistent conversations; OpenAI generation optional when configured.
+- Phase 8: tenant-scoped college analytics, department comparison, CSV/PDF exports,
+  platform-admin overview/users/audit/configuration.
+- Phase 9: Docker Compose with frontend/worker/Redis/PostgreSQL, deployment, security
+  and testing documentation.
+
+### Verification (actually executed)
+
+- Backend: **25 tests passed** (22 Phase 1 + 3 platform journey tests).
+- Frontend: **5 Vitest tests passed**, TypeScript strict check passed, production
+  build passed (chunk-size warning only).
+- Ruff lint and format checks passed. Migration upgrade/downgrade/upgrade cycle passed.
+- Live smoke test: health, registration, 11 careers, skill-gap report, 15 project
+  recommendations — all OK.
+
+### Not live-tested / not done
+
+- OpenAI integration (no API key), email delivery (console provider), PostgreSQL,
+  Redis/Celery broker, Docker Compose runtime, and production deployment — none were
+  available in this environment. Configuration and code paths are in place; each needs
+  verification with real infrastructure/credentials before production reliance.
+- Embeddings are TF-IDF by default; Sentence Transformers/pgvector are drop-in upgrades.
+- Code sandbox is process-level isolation; container pool recommended at scale.
+
+## 21 Dec 2026 — Production-readiness audit
+
+Full report: `docs/PRODUCTION_READINESS_AUDIT.md`. Verdict: **Staging Ready**.
+Critical sandbox escape found and fixed (namespace isolation + audit hook +
+restricted builtins/import allow-list, 5 new security tests); upload streaming
+cap, DOCX/PDF decompression caps, SQL authorizer, API parameter validation,
+frontend route code-splitting, analytics bulk-evidence query, RAG refresh cache.
+Final verification: backend 30 tests passed, frontend 5 tests passed, typecheck
+and production build passed, Ruff clean, migration cycle and live smoke passed.
+
+## 21 Dec 2026 — Infrastructure-readiness milestone
+
+Checklist: `docs/INFRASTRUCTURE_CHECKLIST.md` (14 objectives reconstructed from
+audit blockers; the task message did not enumerate them). Environment inspected:
+no Docker/Podman/PostgreSQL/Redis/Celery/nginx binaries and no relevant
+credentials present, so live infrastructure verification remains blocked.
+
+### Implemented in this milestone
+
+- CSRF protection (Origin check + double-submit token) on refresh/logout,
+  frontend sends X-CSRF-Token. Tested end-to-end via API tests.
+- Redis-backed sliding-window rate limiting with in-memory fallback
+  (unit-tested with a fake Redis client; not live-verified).
+- SMTP email provider with STARTTLS + login (unit-tested with fake SMTP;
+  delivery not live-verified).
+- S3-compatible resume storage backend (unit-tested with fake client;
+  not live-verified). Local storage remains the default.
+- ClamAV INSTREAM antivirus hook with fail-closed option (unit-tested with
+  fake clamd socket; not live-verified).
+- `/ready` readiness endpoint reporting unconfigured integrations honestly;
+  optional Sentry initialisation when SENTRY\_DSN is set.
+- Fixed a real defect: the Compose `worker` service was nested under
+  `volumes:` and would not have run. Compose now statically validated
+  (6 services), with healthchecks, restart policies, Redis persistence,
+  optional ClamAV profile, and integration env pass-through.
+- CI workflow (backend with PostgreSQL/Redis services + migrations, frontend),
+  backup/restore scripts, load-test script, sandbox container Dockerfile,
+  staging runbook (`docs/STAGING_RUNBOOK.md`).
+
+### Actually tested
+
+- Backend: **36 tests passed** (30 previous + 6 infrastructure tests).
+- Frontend: 5 tests passed, TypeScript clean, production build passed.
+- Ruff lint/format clean (48 files). Compose + CI YAML parsed and validated.
+- SQLite backup/restore drill on a disposable DB: restored 29 tables.
+- Local load check: 100 requests, concurrency 10, all 200, 167.5 rps,
+  p50 13.4 ms (health endpoint, SQLite dev server — not staging load).
+- `/ready` smoke: ready with redis/openai honestly reported not-configured.
+
+### Still blocked (needs infrastructure/credentials)
+
+PostgreSQL, Redis/Celery, Docker runtime, SMTP delivery, OpenAI, S3 bucket,
+ClamAV service, pgvector, realistic staging load test, CI execution on a git
+host. See INFRASTRUCTURE\_CHECKLIST.md for the exact credential asks.
+## 21 Dec 2026 — Free-deployment preparation (sandbox gate + Vercel rewrites)
+
+Implemented only the two changes required by `docs/FREE_DEPLOYMENT_PLAN.md`;
+nothing was deployed.
+
+### Implemented
+- `SANDBOX_MODE=disabled` support (`backend/app/services/sandbox.py`:
+  `sandbox_enabled()` + `SANDBOX_DISABLED_MESSAGE`). When disabled:
+  coding/SQL assessment questions are excluded from the question pool and
+  coding interview questions are excluded from interview creation
+  (`backend/app/api/v1/skills.py`, `backend/app/api/v1/learning.py`); any
+  such question nevertheless submitted returns a clear unavailable message
+  with `sandbox_disabled: true` and score 0 **without executing untrusted
+  code**. MCQ/concept/scenario assessments and text-rubric interviews keep
+  working. Authentication, CSRF, RBAC and tenant isolation untouched.
+- `frontend/vercel.json`: `/api/:path*` rewrite to the Render backend first
+  (same-origin proxy preserving SameSite=Lax refresh/CSRF cookies), then the
+  React SPA fallback `/(.*)` → `/index.html`. The Render hostname in it
+  (`skillbridge-ai-api.onrender.com`) is a placeholder and must be replaced
+  with the actual Render service hostname before deploying.
+- Config comments updated (`backend/app/core/config.py`,
+  `backend/.env.example`); docs updated (`docs/FREE_DEPLOYMENT_PLAN.md`,
+  `docs/SECURITY.md`, this file).
+
+### Actually tested (21 Dec 2026)
+- New regression tests `backend/tests/test_sandbox_disabled.py` (7 tests):
+  flag on/off, assessment pool excludes coding/SQL, interview excludes
+  coding, coding/SQL evaluation and coding-interview evaluation return the
+  unavailable message with the executors monkeypatched to fail if called
+  (proving no execution), MCQ and concept interview still work when disabled.
+- Backend: Ruff lint clean, Ruff format clean (49 files);
+  `pytest tests -q` → **43 passed, 1 warning in 170.35s** (36 previous + 7 new).
+- Frontend: `npm test` → 3 files, **5 tests passed**; `npm run typecheck`
+  clean; `npm run build` succeeded (715 modules; charts chunk 520.44 kB
+  lazy-loaded).
+- `frontend/vercel.json` validated as JSON. Vercel/Render behaviour itself
+  is **not** live-tested; nothing is deployed.
+
+### Still blocked / next
+Free accounts (GitHub, Neon, Upstash, Supabase, Brevo, Render, Vercel) and
+live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
+
+## 21 Dec 2026 — Neon integration configuration prepared (not connected)
+
+- GitHub repository created by Eswar:
+  https://github.com/EswarbabuEttaligalla/skillbridge-ai
+- Neon Free project `skillbridge-ai` created by Eswar (AWS Asia Pacific 1 /
+  Singapore, branch `production`). Credentials are held by Eswar only and
+  will be entered directly into Render environment settings; they are not
+  recorded here or anywhere in the repo.
+- `docs/NEON_INTEGRATION.md` prepared from the actual code: single
+  `DATABASE_URL` setting, `postgresql+psycopg://` scheme transformation,
+  pooled string for Render runtime, direct string for Alembic migrations /
+  admin seed / backups, exact migration and verification commands.
+- Offline check only: SQLAlchemy/psycopg parse
+  `sslmode=require&channel_binding=require` correctly. **No live Neon
+  connection has been tested yet**; status remains untested until the
+  migration + `SELECT 1` verification commands are run with real
+  credentials.

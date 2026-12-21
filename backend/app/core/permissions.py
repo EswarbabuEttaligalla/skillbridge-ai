@@ -1,0 +1,105 @@
+import logging
+import time
+import uuid
+from collections import defaultdict, deque
+
+import jwt
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.security import decode_access_token
+from app.db.session import get_db
+from app.models.entities import Role, User
+
+logger = logging.getLogger("skillbridge.permissions")
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    db: Session = Depends(get_db),
+) -> User:
+    if credentials is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Authentication required")
+    try:
+        payload = decode_access_token(credentials.credentials)
+        user_id = uuid.UUID(payload["sub"])
+    except (jwt.InvalidTokenError, KeyError, ValueError):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired access token") from None
+    user = db.get(User, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account not found or inactive")
+    return user
+
+
+def require_roles(*roles: Role):
+    def dependency(user: User = Depends(get_current_user)) -> User:
+        if user.role not in roles:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "You do not have access to this resource")
+        return user
+
+    return dependency
+
+
+# Rate limiting: Redis-backed when RATE_LIMIT_BACKEND=redis (shared across
+# instances), otherwise in-memory per process. Redis failures fall back to
+# the in-memory limiter rather than failing open.
+_hits: dict[str, deque] = defaultdict(deque)
+_redis_client = None
+
+
+def _get_redis():
+    global _redis_client
+    if _redis_client is None:
+        import redis
+
+        _redis_client = redis.Redis.from_url(
+            get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2
+        )
+    return _redis_client
+
+
+def _redis_rate_limited(key: str, limit: int, client=None) -> bool:
+    """Sliding-window check in Redis. Returns True when the limit is hit."""
+    import time as _time
+
+    client = client or _get_redis()
+    now_ms = int(_time.time() * 1000)
+    import uuid as _uuid
+
+    member = f"{now_ms}-{_uuid.uuid4().hex}"
+    pipe = client.pipeline()
+    pipe.zremrangebyscore(key, 0, now_ms - 60_000)
+    pipe.zcard(key)
+    pipe.zadd(key, {member: now_ms})
+    pipe.pexpire(key, 60_000)
+    _removed, count, _added, _exp = pipe.execute()
+    return count >= limit
+
+
+def auth_rate_limit(request: Request) -> None:
+    settings = get_settings()
+    limit = settings.auth_rate_limit_per_minute
+    key = f"{request.client.host if request.client else 'unknown'}:{request.url.path}"
+    if settings.rate_limit_backend.lower() == "redis":
+        try:
+            if _redis_rate_limited(f"ratelimit:{key}", limit):
+                raise HTTPException(
+                    status.HTTP_429_TOO_MANY_REQUESTS,
+                    "Too many attempts; please wait a minute",
+                )
+            return
+        except HTTPException:
+            raise
+        except Exception:
+            logger.warning("Redis rate limiter unavailable; using in-memory fallback")
+    now = time.monotonic()
+    window = _hits[key]
+    while window and window[0] < now - 60:
+        window.popleft()
+    if len(window) >= limit:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts; please wait a minute")
+    window.append(now)

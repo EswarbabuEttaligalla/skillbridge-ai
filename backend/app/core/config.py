@@ -1,0 +1,86 @@
+from functools import lru_cache
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEV_JWT_SECRET = "dev-only-change-me-in-production-please-32chars"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_name: str = "SkillBridge AI API"
+    environment: str = "development"
+    # Production MUST set a PostgreSQL URL, e.g.
+    # postgresql+psycopg://user:pass@host:5432/skillbridge
+    # SQLite default exists only so local dev/tests run with zero setup.
+    database_url: str = "sqlite:///./skillbridge_dev.db"
+    jwt_secret: str = DEV_JWT_SECRET
+    jwt_algorithm: str = "HS256"
+    access_token_minutes: int = 15
+    refresh_token_days: int = 14
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cookie_secure: bool = False  # set true behind HTTPS
+    # Development-only: return verification/reset tokens in API responses so
+    # the flow can be exercised before an email provider is wired (Phase 9).
+    expose_dev_tokens: bool = False
+    auth_rate_limit_per_minute: int = 30
+    # Email: "console" logs that a message would be sent (never the token);
+    # a real provider plugs into app/services/email.py without auth changes.
+    email_provider: str = "console"
+    email_from: str = "no-reply@skillbridge.example.com"
+    frontend_url: str = "http://localhost:5173"
+    # Phase 2+ platform settings
+    storage_dir: str = "./private_storage"
+    max_resume_mb: int = 5
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
+    redis_url: str = "redis://localhost:6379/0"
+    celery_broker_url: str = ""  # defaults to redis_url
+    celery_enabled: bool = False  # enable when a worker + Redis are running
+    embedding_provider: str = "local-tfidf"  # or sentence-transformers when installed
+    # Infrastructure integrations (all optional; safe local defaults)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_use_tls: bool = True
+    storage_backend: str = "local"  # local | s3
+    s3_bucket: str = ""
+    s3_endpoint_url: str = ""
+    s3_region: str = ""
+    rate_limit_backend: str = "memory"  # memory | redis
+    clamav_host: str = ""
+    clamav_port: int = 3310
+    clamav_required: bool = False  # fail closed when scanning is configured
+    sandbox_mode: str = "local"  # local | container | disabled (public free-tier hosting)
+    sentry_dsn: str = ""
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def dev_tokens_enabled(self) -> bool:
+        return self.expose_dev_tokens and self.environment == "development"
+
+    @model_validator(mode="after")
+    def _fail_fast_in_production(self) -> "Settings":
+        if self.environment == "production":
+            problems = []
+            if self.jwt_secret == DEV_JWT_SECRET or len(self.jwt_secret) < 32:
+                problems.append("JWT_SECRET must be a unique secret of at least 32 characters")
+            if self.database_url.startswith("sqlite"):
+                problems.append("DATABASE_URL must point to PostgreSQL in production")
+            if self.expose_dev_tokens:
+                problems.append("EXPOSE_DEV_TOKENS must be false in production")
+            if not self.cookie_secure:
+                problems.append("COOKIE_SECURE must be true in production (HTTPS)")
+            if problems:
+                raise ValueError("Unsafe production configuration: " + "; ".join(problems))
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

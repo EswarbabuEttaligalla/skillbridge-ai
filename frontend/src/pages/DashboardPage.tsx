@@ -1,0 +1,196 @@
+import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { profileService, studentService } from '../api/services';
+import { platform } from '../api/platform';
+import { Notice, PageHeader } from '../components/ui';
+import { useAuth } from '../context/AuthContext';
+
+
+function CompletenessRing({ value }: { value: number }) {
+  const radius = 34;
+  const circumference = 2 * Math.PI * radius;
+  return (
+    <div className="relative h-24 w-24" role="img" aria-label={`Profile ${value}% complete`}>
+      <svg viewBox="0 0 84 84" className="h-24 w-24 -rotate-90">
+        <circle cx="42" cy="42" r={radius} fill="none" stroke="#e2e8f0" strokeWidth="9" />
+        <circle cx="42" cy="42" r={radius} fill="none" stroke="#4f46e5" strokeWidth="9"
+          strokeLinecap="round" strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - value / 100)} />
+      </svg>
+      <span className="absolute inset-0 flex items-center justify-center text-lg font-bold">{value}%</span>
+    </div>
+  );
+}
+
+function StudentDashboard() {
+  const { user } = useAuth();
+  const { data: profile, isLoading, error } = useQuery({
+    queryKey: ['my-profile'],
+    queryFn: profileService.mine,
+  });
+  const { data: gap } = useQuery({ queryKey: ['skill-gap', ''], queryFn: () => platform.skillGap() });
+  const { data: roadmap } = useQuery({ queryKey: ['roadmap'], queryFn: platform.currentRoadmap });
+  const { data: resumes } = useQuery({ queryKey: ['resumes'], queryFn: platform.resumes });
+  const { data: interviewData } = useQuery({ queryKey: ['interviews'], queryFn: platform.interviews });
+  if (isLoading) return <p className="text-slate-500">Loading your dashboard…</p>;
+  if (error || !profile) return <p role="alert" className="card text-red-700">Could not load your profile. Please refresh.</p>;
+
+  const nextSteps: string[] = [];
+  if (!profile.institution_name) nextSteps.push('Link your college with the join code from your placement cell (form below).');
+  if (!profile.primary_target_role) nextSteps.push('Choose your primary target career role in your profile.');
+  if (!profile.weekly_study_hours) nextSteps.push('Tell us how many hours a week you can study, so your future roadmap is realistic.');
+  if (!profile.graduation_year) nextSteps.push('Add your graduation year.');
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title={`Hello, ${user?.full_name.split(' ')[0]}`}
+        subtitle={profile.institution_name
+          ? `${profile.institution_name}${profile.department_name ? ` · ${profile.department_name}` : ''}`
+          : 'Your career-readiness workspace'} />
+
+      <section className="grid gap-5 lg:grid-cols-3">
+        <div className="card flex items-center gap-5">
+          <CompletenessRing value={profile.profile_completeness} />
+          <div>
+            <h2 className="font-semibold">Profile completeness</h2>
+            <p className="mt-1 text-sm text-slate-500">Computed from the fields you have actually filled in.</p>
+            <Link to="/profile" className="mt-2 inline-block text-sm font-semibold text-indigo-600">Complete your profile →</Link>
+          </div>
+        </div>
+        <div className="card">
+          <h2 className="font-semibold">Target career role</h2>
+          {profile.target_roles.length ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {profile.target_roles.map((role) => (
+                <span key={role} className="rounded-full bg-indigo-50 px-3 py-1 text-sm font-medium text-indigo-700">{role}</span>
+              ))}
+            </div>
+          ) : <p className="mt-2 text-sm text-slate-500">No primary role chosen yet.</p>}
+          <p className="mt-3 text-sm text-slate-500">Take assessments to verify proficiency against these roles.</p>
+        </div>
+        <div className="card">
+          <h2 className="font-semibold">Study capacity</h2>
+          <p className="mt-2 text-3xl font-bold">{profile.weekly_study_hours ?? '—'}<span className="text-base font-medium text-slate-500"> hrs/week</span></p>
+          <p className="mt-2 text-sm text-slate-500">Your roadmap is sized to this — no unrealistic schedules.</p>
+        </div>
+      </section>
+
+      <section className="grid gap-5 lg:grid-cols-2">
+        <div className="card">
+          <h2 className="font-semibold">Education</h2>
+          <dl className="mt-3 space-y-2 text-sm">
+            <div className="flex justify-between gap-4"><dt className="text-slate-500">Degree</dt><dd className="font-medium">{profile.degree ?? '—'}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-slate-500">Specialisation</dt><dd className="font-medium">{profile.specialisation ?? '—'}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-slate-500">Academic year</dt><dd className="font-medium">{profile.current_academic_year ?? '—'}{profile.current_semester ? ` · Semester ${profile.current_semester}` : ''}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-slate-500">Graduation</dt><dd className="font-medium">{profile.graduation_year ?? '—'}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-slate-500">Account</dt><dd className="font-medium">{user?.is_email_verified ? 'Email verified' : 'Email not verified'}</dd></div>
+          </dl>
+        </div>
+        {!profile.institution_name ? <JoinInstitutionCard /> : (
+          <div className="card">
+            <h2 className="font-semibold">Career readiness (verified evidence)</h2>
+            <dl className="mt-3 space-y-2 text-sm">
+              <div className="flex justify-between gap-4"><dt className="text-slate-500">Verified coverage</dt>
+                <dd className="font-medium">{gap ? `${gap.weighted_coverage_percent}%` : '—'}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-slate-500">Top gap</dt>
+                <dd className="font-medium">{gap?.priority_gaps[0]?.skill ?? 'None'}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-slate-500">Roadmap progress</dt>
+                <dd className="font-medium">{roadmap ? `${roadmap.progress_percent}%` : 'Not generated'}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-slate-500">Resume</dt>
+                <dd className="font-medium">{resumes?.find((r) => r.is_active)?.filename ?? 'Not uploaded'}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-slate-500">Interviews completed</dt>
+                <dd className="font-medium">{interviewData?.trend.length ?? 0}</dd></div>
+            </dl>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Link to="/skill-gap" className="btn-secondary !py-1.5">Skill gaps</Link>
+              <Link to="/roadmap" className="btn-secondary !py-1.5">Roadmap</Link>
+              <Link to="/assistant" className="btn-secondary !py-1.5">Ask assistant</Link>
+            </div>
+          </div>        )}
+      </section>
+
+      <section className="card">
+        <h2 className="font-semibold">Your next steps</h2>
+        {nextSteps.length ? (
+          <ul className="mt-3 list-disc space-y-1.5 pl-5 text-sm text-slate-600">
+            {nextSteps.map((step) => <li key={step}>{step}</li>)}
+          </ul>
+        ) : (
+          <p className="mt-2 text-sm text-slate-600">Your profile is complete. Keep the cycle going: assess, analyse gaps, learn, practise, reassess.</p>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function StaffDashboard() {
+  const { user } = useAuth();
+  const { data: students, isLoading, error } = useQuery({
+    queryKey: ['students'],
+    queryFn: () => studentService.list({ limit: 200, offset: 0 }),
+  });
+  if (isLoading) return <p className="text-slate-500">Loading…</p>;
+  if (error) return <p role="alert" className="card text-red-700">Could not load students.</p>;
+  const list = students?.items ?? [];
+  const total = students?.total ?? 0;
+  const avg = list.length ? Math.round(list.reduce((s, x) => s + x.profile_completeness, 0) / list.length) : 0;
+  return (
+    <div className="space-y-6">
+      <header>
+        <h1 className="text-3xl font-bold">Overview</h1>
+        <p className="mt-1 text-slate-500">Welcome, {user?.full_name}. You only see students from your institution.</p>
+      </header>
+      <section className="grid gap-5 sm:grid-cols-2">
+        <div className="card">
+          <p className="text-sm font-medium text-slate-500">Students visible to you</p>
+          <p className="mt-1 text-4xl font-bold">{total}</p>
+        </div>
+        <div className="card">
+          <p className="text-sm font-medium text-slate-500">Average profile completeness (first {list.length} students)</p>
+          <p className="mt-1 text-4xl font-bold">{avg}%</p>
+          <p className="mt-1 text-sm text-slate-500">See Skill Analytics for department and gap breakdowns.</p>
+        </div>
+      </section>
+      <Link to="/students" className="btn-primary">View students</Link>
+    </div>
+  );
+}
+
+export default function DashboardPage() {
+  const { user } = useAuth();
+  return user?.role === 'student' ? <StudentDashboard /> : <StaffDashboard />;
+}
+
+
+function JoinInstitutionCard() {
+  const queryClient = useQueryClient();
+  const [code, setCode] = useState('');
+  const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="card">
+      <h2 className="font-semibold">Link your college</h2>
+      <p className="mt-1 text-sm text-slate-500">
+        Enter the join code from your placement cell so your college can support your preparation.
+      </p>
+      <form className="mt-4 flex flex-wrap gap-3" onSubmit={async (e) => {
+        e.preventDefault(); setBusy(true); setMessage(null);
+        try {
+          await profileService.joinInstitution(code.trim());
+          setMessage({ tone: 'success', text: 'College linked successfully.' });
+          queryClient.invalidateQueries({ queryKey: ['my-profile'] });
+        } catch (err) {
+          setMessage({ tone: 'error', text: err instanceof Error ? err.message : 'Could not join' });
+        } finally { setBusy(false); }
+      }}>
+        <label className="sr-only" htmlFor="join-code">Institution join code</label>
+        <input id="join-code" required className="input max-w-[220px]" placeholder="SB-XXXXXXXX"
+          value={code} onChange={(e) => setCode(e.target.value)} />
+        <button className="btn-primary" disabled={busy}>{busy ? 'Linking…' : 'Link college'}</button>
+      </form>
+      {message && <div className="mt-3"><Notice tone={message.tone}>{message.text}</Notice></div>}
+    </div>
+  );
+}
