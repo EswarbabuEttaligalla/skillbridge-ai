@@ -400,3 +400,13 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   Migration `c1e5a004`. Frontend marketplace + project detail/team/tasks.
 - Tests: marketplace flow backend test passed; Ruff clean; frontend
   typecheck clean, 5 tests passed.
+
+## Ecosystem Phase 5 — communities & discussions
+- 11 official seeded topic communities (DSA, CP, AI, ML, Web, Backend,
+  Cybersecurity, Open Source, Placements, Internships, Hackathons) +
+  student-created/college communities; join/leave, members, posts,
+  questions/answers, comments/replies, upvotes, bookmarks, search, tags,
+  trending, reporting, moderation removal. Migration `c1e5a005`.
+- Frontend communities list/detail, post detail with answers.
+- Tests: community flow backend test passed; Ruff clean; frontend
+  typecheck clean, 5 tests passed.

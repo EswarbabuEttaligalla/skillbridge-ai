@@ -116,3 +116,37 @@ export const collab = {
   addUpdate: (id: string, body: string) =>
     api(`/collab-projects/${id}/updates`, { method: 'POST', body: JSON.stringify({ body }) }),
 };
+
+export interface Community {
+  id: string; slug: string; name: string; description: string; topic: string;
+  institution_id: string | null; is_official: boolean; member_count: number;
+  post_count: number; is_member: boolean; my_role: string | null;
+  members?: { role: string; student: PublicStudent | null }[];
+}
+export interface CommunityPost {
+  id: string; community_id: string; kind: string; title: string; body: string;
+  tags: string[]; author: PublicStudent | null; upvotes: number; comment_count: number;
+  has_upvoted: boolean; is_bookmarked: boolean; created_at: string;
+  comments?: { id: string; parent_id: string | null; body: string; is_answer: boolean;
+    author: PublicStudent | null; created_at: string }[];
+}
+
+export const communities = {
+  list: (q = '') => api<Community[]>(`/communities${qs({ q })}`),
+  get: (id: string) => api<Community>(`/communities/${id}`),
+  create: (body: Record<string, unknown>) =>
+    api<Community>('/communities', { method: 'POST', body: JSON.stringify(body) }),
+  join: (id: string) => api<Community>(`/communities/${id}/join`, { method: 'POST', body: '{}' }),
+  leave: (id: string) => api(`/communities/${id}/leave`, { method: 'POST', body: '{}' }),
+  posts: (id: string, params: Record<string, string | undefined>) =>
+    api<CommunityPost[]>(`/communities/${id}/posts${qs(params)}`),
+  createPost: (id: string, body: Record<string, unknown>) =>
+    api<CommunityPost>(`/communities/${id}/posts`, { method: 'POST', body: JSON.stringify(body) }),
+  post: (id: string) => api<CommunityPost>(`/posts/${id}`),
+  comment: (id: string, body: string, isAnswer = false) =>
+    api(`/posts/${id}/comments`, { method: 'POST', body: JSON.stringify({ body, is_answer: isAnswer }) }),
+  upvote: (id: string) => api<{ has_upvoted: boolean }>(`/posts/${id}/upvote`, { method: 'POST', body: '{}' }),
+  bookmark: (id: string) => api<{ is_bookmarked: boolean }>(`/posts/${id}/bookmark`, { method: 'POST', body: '{}' }),
+  bookmarks: () => api<CommunityPost[]>('/bookmarks'),
+  removePost: (id: string) => api(`/posts/${id}`, { method: 'DELETE' }),
+};

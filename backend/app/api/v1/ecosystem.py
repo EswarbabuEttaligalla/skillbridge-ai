@@ -1313,3 +1313,406 @@ def post_update(
     db.commit()
     db.refresh(u)
     return {"id": u.id, "body": u.body}
+
+
+# -------------------------------------------------------------- communities
+from app.models.ecosystem import (  # noqa: E402
+    Bookmark,
+    Community,
+    CommunityMember,
+    CommunityPost,
+    PostComment,
+    PostVote,
+)
+
+SEED_COMMUNITIES = [
+    (
+        "dsa",
+        "DSA Practice",
+        "Data structures and algorithms practice, patterns and problem discussion.",
+        "dsa",
+    ),
+    (
+        "competitive-programming",
+        "Competitive Programming",
+        "Contests, ratings and problem-solving strategies.",
+        "competitive-programming",
+    ),
+    (
+        "artificial-intelligence",
+        "Artificial Intelligence",
+        "AI concepts, projects and research discussion.",
+        "ai",
+    ),
+    ("machine-learning", "Machine Learning", "ML models, datasets, Kaggle and MLOps.", "ml"),
+    ("web-development", "Web Development", "Frontend, backend and full-stack web development.", "web"),
+    (
+        "backend-development",
+        "Backend Development",
+        "APIs, databases, system design and DevOps basics.",
+        "backend",
+    ),
+    ("cybersecurity", "Cybersecurity", "Security fundamentals, CTFs and ethical hacking.", "security"),
+    (
+        "open-source",
+        "Open Source",
+        "Contributing to open source, GSoC and maintainer stories.",
+        "open-source",
+    ),
+    (
+        "placement-preparation",
+        "Placement Preparation",
+        "Aptitude, interviews and placement experiences.",
+        "placements",
+    ),
+    (
+        "internship-preparation",
+        "Internship Preparation",
+        "Finding and preparing for internships.",
+        "internships",
+    ),
+    ("hackathons", "Hackathons", "Team up, share hackathon experiences and demos.", "hackathons"),
+]
+
+
+def ensure_seed_communities(db: Session) -> None:
+    existing = {c.slug for c in db.scalars(select(Community))}
+    added = False
+    for slug, name, desc, topic in SEED_COMMUNITIES:
+        if slug not in existing:
+            db.add(Community(slug=slug, name=name, description=desc, topic=topic, is_official=True))
+            added = True
+    if added:
+        db.commit()
+
+
+def community_out(db: Session, viewer: User, c: Community) -> dict:
+    member = db.scalar(
+        select(CommunityMember).where(
+            CommunityMember.community_id == c.id, CommunityMember.user_id == viewer.id
+        )
+    )
+    return {
+        "id": c.id,
+        "slug": c.slug,
+        "name": c.name,
+        "description": c.description,
+        "topic": c.topic,
+        "institution_id": c.institution_id,
+        "is_official": c.is_official,
+        "member_count": db.scalar(
+            select(func.count()).select_from(CommunityMember).where(CommunityMember.community_id == c.id)
+        )
+        or 0,
+        "post_count": db.scalar(
+            select(func.count())
+            .select_from(CommunityPost)
+            .where(CommunityPost.community_id == c.id, CommunityPost.is_removed.is_(False))
+        )
+        or 0,
+        "is_member": bool(member),
+        "my_role": member.role if member else None,
+    }
+
+
+@router.get("/communities")
+def list_communities(
+    q: str = Query(default="", max_length=120),
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    ensure_seed_communities(db)
+    stmt = select(Community)
+    if q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(or_(Community.name.ilike(like), Community.description.ilike(like)))
+    rows = db.scalars(stmt.order_by(Community.is_official.desc(), Community.name).limit(100))
+    return [community_out(db, user, c) for c in rows]
+
+
+class CommunityIn(BaseModel):
+    name: str = Field(min_length=3, max_length=160)
+    description: str = Field(default="", max_length=2000)
+    topic: str = Field(default="general", max_length=80)
+    institution_id: uuid.UUID | None = None
+
+
+@router.post("/communities", status_code=status.HTTP_201_CREATED)
+def create_community(payload: CommunityIn, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    slug = re.sub(r"[^a-z0-9]+", "-", payload.name.lower()).strip("-")[:100] or "community"
+    base, n = slug, 1
+    while db.scalar(select(Community).where(Community.slug == slug)):
+        n += 1
+        slug = f"{base}-{n}"
+    c = Community(slug=slug, created_by=user.id, **payload.model_dump())
+    db.add(c)
+    db.flush()
+    db.add(CommunityMember(community_id=c.id, user_id=user.id, role="admin"))
+    db.commit()
+    db.refresh(c)
+    return community_out(db, user, c)
+
+
+@router.get("/communities/{community_id}")
+def community_detail(
+    community_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    ensure_seed_communities(db)
+    c = db.get(Community, community_id)
+    if not c:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Community not found")
+    data = community_out(db, user, c)
+    members = db.scalars(select(CommunityMember).where(CommunityMember.community_id == c.id).limit(100))
+    data["members"] = [
+        {
+            "role": m.role,
+            "student": public_profile(db, user, db.get(User, m.user_id)) if db.get(User, m.user_id) else None,
+        }
+        for m in members
+    ]
+    return data
+
+
+@router.post("/communities/{community_id}/join")
+def join_community(
+    community_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    c = db.get(Community, community_id)
+    if not c:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Community not found")
+    if not db.scalar(
+        select(CommunityMember).where(
+            CommunityMember.community_id == c.id, CommunityMember.user_id == user.id
+        )
+    ):
+        db.add(CommunityMember(community_id=c.id, user_id=user.id))
+        db.commit()
+    return community_out(db, user, c)
+
+
+@router.post("/communities/{community_id}/leave")
+def leave_community(
+    community_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    row = db.scalar(
+        select(CommunityMember).where(
+            CommunityMember.community_id == community_id, CommunityMember.user_id == user.id
+        )
+    )
+    if row:
+        db.delete(row)
+        db.commit()
+    return {"left": True}
+
+
+def post_out(db: Session, viewer: User, p: CommunityPost) -> dict:
+    author = db.get(User, p.author_id)
+    return {
+        "id": p.id,
+        "community_id": p.community_id,
+        "kind": p.kind,
+        "title": p.title,
+        "body": p.body,
+        "tags": p.tags or [],
+        "author": public_profile(db, viewer, author) if author else None,
+        "upvotes": db.scalar(select(func.count()).select_from(PostVote).where(PostVote.post_id == p.id)) or 0,
+        "comment_count": db.scalar(
+            select(func.count())
+            .select_from(PostComment)
+            .where(PostComment.post_id == p.id, PostComment.is_removed.is_(False))
+        )
+        or 0,
+        "has_upvoted": bool(
+            db.scalar(select(PostVote).where(PostVote.post_id == p.id, PostVote.user_id == viewer.id))
+        ),
+        "is_bookmarked": bool(
+            db.scalar(select(Bookmark).where(Bookmark.post_id == p.id, Bookmark.user_id == viewer.id))
+        ),
+        "created_at": p.created_at,
+    }
+
+
+@router.get("/communities/{community_id}/posts")
+def list_posts(
+    community_id: uuid.UUID,
+    q: str = Query(default="", max_length=120),
+    tag: str | None = Query(default=None, max_length=60),
+    sort: str = Query(default="recent", pattern="^(recent|trending)$"),
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    stmt = select(CommunityPost).where(
+        CommunityPost.community_id == community_id, CommunityPost.is_removed.is_(False)
+    )
+    if q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(or_(CommunityPost.title.ilike(like), CommunityPost.body.ilike(like)))
+    rows = list(db.scalars(stmt.order_by(CommunityPost.created_at.desc()).limit(200)))
+    blocked = blocked_ids(db, user.id)
+    out = [post_out(db, user, p) for p in rows if p.author_id not in blocked]
+    if tag:
+        out = [o for o in out if tag.lower() in [t.lower() for t in o["tags"]]]
+    if sort == "trending":
+        out.sort(key=lambda o: -(o["upvotes"] * 2 + o["comment_count"]))
+    return out[:60]
+
+
+class PostIn(BaseModel):
+    kind: str = Field(default="post", pattern="^(post|question)$")
+    title: str = Field(min_length=4, max_length=240)
+    body: str = Field(min_length=4, max_length=8000)
+    tags: list[str] = Field(default_factory=list, max_length=8)
+
+
+@router.post("/communities/{community_id}/posts", status_code=status.HTTP_201_CREATED)
+def create_post(
+    community_id: uuid.UUID,
+    payload: PostIn,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    c = db.get(Community, community_id)
+    if not c:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Community not found")
+    if not db.scalar(
+        select(CommunityMember).where(
+            CommunityMember.community_id == c.id, CommunityMember.user_id == user.id
+        )
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Join this community to post")
+    p = CommunityPost(community_id=c.id, author_id=user.id, **payload.model_dump())
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    return post_out(db, user, p)
+
+
+@router.get("/posts/{post_id}")
+def post_detail(post_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    p = db.get(CommunityPost, post_id)
+    if not p or p.is_removed or is_blocked(db, user.id, p.author_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Post not found")
+    data = post_out(db, user, p)
+    comments = db.scalars(
+        select(PostComment)
+        .where(PostComment.post_id == p.id, PostComment.is_removed.is_(False))
+        .order_by(PostComment.created_at)
+    )
+    blocked = blocked_ids(db, user.id)
+    data["comments"] = [
+        {
+            "id": c.id,
+            "parent_id": c.parent_id,
+            "body": c.body,
+            "is_answer": c.is_answer,
+            "author": public_profile(db, user, db.get(User, c.author_id))
+            if db.get(User, c.author_id)
+            else None,
+            "created_at": c.created_at,
+        }
+        for c in comments
+        if c.author_id not in blocked
+    ]
+    return data
+
+
+class CommentIn(BaseModel):
+    body: str = Field(min_length=2, max_length=4000)
+    parent_id: uuid.UUID | None = None
+    is_answer: bool = False
+
+
+@router.post("/posts/{post_id}/comments", status_code=status.HTTP_201_CREATED)
+def create_comment(
+    post_id: uuid.UUID, payload: CommentIn, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    p = db.get(CommunityPost, post_id)
+    if not p or p.is_removed:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Post not found")
+    if not db.scalar(
+        select(CommunityMember).where(
+            CommunityMember.community_id == p.community_id, CommunityMember.user_id == user.id
+        )
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Join this community to comment")
+    c = PostComment(post_id=p.id, author_id=user.id, **payload.model_dump())
+    db.add(c)
+    if p.author_id != user.id:
+        notify(
+            db,
+            p.author_id,
+            "community",
+            "New comment on your post",
+            f"{user.full_name} commented on '{p.title}'.",
+            f"/posts/{p.id}",
+        )
+    db.commit()
+    db.refresh(c)
+    return {"id": c.id, "body": c.body}
+
+
+@router.post("/posts/{post_id}/upvote")
+def upvote(post_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    p = db.get(CommunityPost, post_id)
+    if not p or p.is_removed:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Post not found")
+    row = db.scalar(select(PostVote).where(PostVote.post_id == p.id, PostVote.user_id == user.id))
+    if row:
+        db.delete(row)
+        voted = False
+    else:
+        db.add(PostVote(post_id=p.id, user_id=user.id))
+        voted = True
+    db.commit()
+    return {"has_upvoted": voted}
+
+
+@router.post("/posts/{post_id}/bookmark")
+def bookmark(post_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    p = db.get(CommunityPost, post_id)
+    if not p or p.is_removed:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Post not found")
+    row = db.scalar(select(Bookmark).where(Bookmark.post_id == p.id, Bookmark.user_id == user.id))
+    if row:
+        db.delete(row)
+        saved = False
+    else:
+        db.add(Bookmark(post_id=p.id, user_id=user.id))
+        saved = True
+    db.commit()
+    return {"is_bookmarked": saved}
+
+
+@router.get("/bookmarks")
+def my_bookmarks(user: User = Depends(student_only), db: Session = Depends(get_db)):
+    rows = db.scalars(
+        select(CommunityPost)
+        .join(Bookmark, Bookmark.post_id == CommunityPost.id)
+        .where(Bookmark.user_id == user.id, CommunityPost.is_removed.is_(False))
+        .order_by(Bookmark.created_at.desc())
+    )
+    return [post_out(db, user, p) for p in rows]
+
+
+@router.delete("/posts/{post_id}")
+def moderate_post(post_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Author, community admin/moderator, or platform admin can remove."""
+    p = db.get(CommunityPost, post_id)
+    if not p:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Post not found")
+    member = db.scalar(
+        select(CommunityMember).where(
+            CommunityMember.community_id == p.community_id, CommunityMember.user_id == user.id
+        )
+    )
+    allowed = (
+        p.author_id == user.id
+        or user.role == Role.platform_admin
+        or (member and member.role in ("admin", "moderator"))
+    )
+    if not allowed:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You cannot remove this post")
+    p.is_removed = True
+    svc.audit(db, user.id, "community.post_remove", str(p.id))
+    db.commit()
+    return {"removed": True}

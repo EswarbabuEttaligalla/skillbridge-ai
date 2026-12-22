@@ -216,3 +216,57 @@ def test_collab_project_marketplace_flow(client):
     )
     done = client.patch(f"/api/v1/collab-projects/{pid}", headers=ha, json={"status": "completed"})
     assert done.json()["status"] == "completed"
+
+
+def test_communities_posts_comments_votes(client):
+    a = register_student(client, email="comm-a@example.com", name="Comm A")
+    b = register_student(client, email="comm-b@example.com", name="Comm B")
+    ha, hb = auth_headers(a), auth_headers(b)
+    communities = client.get("/api/v1/communities", headers=ha).json()
+    assert any(c["slug"] == "dsa" and c["is_official"] for c in communities)
+    dsa = next(c for c in communities if c["slug"] == "dsa")
+    # Must join before posting.
+    assert (
+        client.post(
+            f"/api/v1/communities/{dsa['id']}/posts",
+            headers=ha,
+            json={
+                "kind": "question",
+                "title": "How to learn DP?",
+                "body": "Where do I start with dynamic programming?",
+                "tags": ["dp"],
+            },
+        ).status_code
+        == 403
+    )
+    client.post(f"/api/v1/communities/{dsa['id']}/join", headers=ha, json={})
+    client.post(f"/api/v1/communities/{dsa['id']}/join", headers=hb, json={})
+    post = client.post(
+        f"/api/v1/communities/{dsa['id']}/posts",
+        headers=ha,
+        json={
+            "kind": "question",
+            "title": "How to learn DP?",
+            "body": "Where do I start with dynamic programming?",
+            "tags": ["dp"],
+        },
+    )
+    assert post.status_code == 201, post.text
+    pid = post.json()["id"]
+    assert (
+        client.post(
+            f"/api/v1/posts/{pid}/comments",
+            headers=hb,
+            json={"body": "Start with 1D DP patterns.", "is_answer": True},
+        ).status_code
+        == 201
+    )
+    assert client.post(f"/api/v1/posts/{pid}/upvote", headers=hb, json={}).json()["has_upvoted"]
+    assert client.post(f"/api/v1/posts/{pid}/bookmark", headers=hb, json={}).json()["is_bookmarked"]
+    detail = client.get(f"/api/v1/posts/{pid}", headers=ha).json()
+    assert detail["upvotes"] == 1 and detail["comment_count"] == 1
+    assert len(client.get("/api/v1/bookmarks", headers=hb).json()) == 1
+    trending = client.get(
+        f"/api/v1/communities/{dsa['id']}/posts", headers=ha, params={"sort": "trending", "tag": "dp"}
+    ).json()
+    assert trending and trending[0]["id"] == pid

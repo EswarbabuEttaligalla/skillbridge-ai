@@ -769,3 +769,204 @@ export function CollabProjectDetailPage() {
     </div>
   );
 }
+
+import { communities, type Community, type CommunityPost } from '../api/ecosystem';
+
+export function CommunitiesPage() {
+  const [q, setQ] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({ name: '', description: '', topic: 'general' });
+  const [notice, setNotice] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const { data, isLoading } = useQuery({ queryKey: ['communities', q], queryFn: () => communities.list(q) });
+  const act = async (fn: () => Promise<unknown>, done: string) => {
+    try { await fn(); setNotice(done); queryClient.invalidateQueries({ queryKey: ['communities'] }); }
+    catch (e) { setNotice(e instanceof Error ? e.message : 'Action failed'); }
+  };
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Communities"
+        subtitle="Topic and college communities with students from across India. Official communities are run by SkillBridge; others are student-created."
+        action={<button type="button" className="btn-primary" onClick={() => setShowForm(!showForm)}>
+          {showForm ? 'Close' : 'Create community'}</button>} />
+      {notice && <Notice>{notice}</Notice>}
+      {showForm && (
+        <section className="card max-w-2xl space-y-3">
+          <input className="input" placeholder="Community name" aria-label="Community name"
+            value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <textarea className="input" rows={3} placeholder="What is this community for?"
+            aria-label="Community description" value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          <button type="button" className="btn-primary" disabled={form.name.trim().length < 3}
+            onClick={() => act(async () => { await communities.create(form); setShowForm(false); }, 'Community created. You are its admin.')}>
+            Create</button>
+        </section>
+      )}
+      <input className="input max-w-xl" placeholder="Search communities" aria-label="Search communities"
+        value={q} onChange={(e) => setQ(e.target.value)} />
+      {isLoading ? <p className="text-slate-500">Loading communities…</p>
+        : !data?.length ? <EmptyState title="No communities found" />
+        : (
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {data.map((c: Community) => (
+              <article key={c.id} className="card space-y-2">
+                <Link to={`/communities/${c.id}`} className="font-semibold hover:text-indigo-700">{c.name}</Link>
+                {c.is_official && <span className="ml-2 rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">Official</span>}
+                <p className="line-clamp-2 text-sm text-slate-500">{c.description}</p>
+                <p className="text-xs text-slate-400">{c.member_count} members · {c.post_count} posts</p>
+                {c.is_member
+                  ? <button type="button" className="btn-secondary !py-1.5"
+                      onClick={() => act(() => communities.leave(c.id), 'Left community.')}>Leave</button>
+                  : <button type="button" className="btn-primary !py-1.5"
+                      onClick={() => act(() => communities.join(c.id), 'Joined community.')}>Join</button>}
+              </article>
+            ))}
+          </section>
+        )}
+    </div>
+  );
+}
+
+function PostCard({ p }: { p: CommunityPost }) {
+  const queryClient = useQueryClient();
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['community-posts'] });
+  return (
+    <article className="card space-y-2">
+      <div className="flex items-start justify-between gap-3">
+        <Link to={`/posts/${p.id}`} className="font-semibold hover:text-indigo-700">
+          {p.kind === 'question' ? '❓ ' : ''}{p.title}</Link>
+        <span className="shrink-0 text-xs text-slate-400">{new Date(p.created_at).toLocaleDateString()}</span>
+      </div>
+      <p className="line-clamp-3 text-sm text-slate-500">{p.body}</p>
+      <p className="text-xs text-slate-400">
+        by {p.author?.name ?? 'Student'}{p.author?.college ? ` · ${p.author.college}` : ''}
+        {p.tags.length ? ` · ${p.tags.map((t) => `#${t}`).join(' ')}` : ''}
+      </p>
+      <div className="flex gap-2 text-sm">
+        <button type="button" className={p.has_upvoted ? 'btn-primary !py-1' : 'btn-secondary !py-1'}
+          onClick={async () => { await communities.upvote(p.id); refresh(); }}>▲ {p.upvotes}</button>
+        <Link className="btn-secondary !py-1" to={`/posts/${p.id}`}>💬 {p.comment_count}</Link>
+        <button type="button" className="btn-secondary !py-1"
+          onClick={async () => { await communities.bookmark(p.id); refresh(); }}>
+          {p.is_bookmarked ? 'Bookmarked' : 'Bookmark'}</button>
+      </div>
+    </article>
+  );
+}
+
+export function CommunityDetailPage() {
+  const { communityId = '' } = useParams();
+  const queryClient = useQueryClient();
+  const [sort, setSort] = useState('recent');
+  const [q, setQ] = useState('');
+  const [form, setForm] = useState({ kind: 'post', title: '', body: '', tags: '' });
+  const [notice, setNotice] = useState<string | null>(null);
+  const { data: c } = useQuery({ queryKey: ['community', communityId], queryFn: () => communities.get(communityId) });
+  const { data: posts, isLoading } = useQuery({
+    queryKey: ['community-posts', communityId, sort, q],
+    queryFn: () => communities.posts(communityId, { sort, q }),
+  });
+  if (!c) return <p className="text-slate-500">Loading community…</p>;
+  return (
+    <div className="space-y-6">
+      <PageHeader title={c.name} subtitle={`${c.description} · ${c.member_count} members`} />
+      {notice && <Notice>{notice}</Notice>}
+      {!c.is_member ? (
+        <button type="button" className="btn-primary" onClick={async () => {
+          await communities.join(c.id);
+          queryClient.invalidateQueries({ queryKey: ['community', communityId] });
+        }}>Join community to post</button>
+      ) : (
+        <section className="card max-w-3xl space-y-3">
+          <div className="flex gap-2">
+            {['post', 'question'].map((k) => (
+              <button key={k} type="button" onClick={() => setForm({ ...form, kind: k })}
+                className={form.kind === k ? 'btn-primary !py-1.5' : 'btn-secondary !py-1.5'}>
+                {k === 'post' ? 'Post' : 'Ask a question'}</button>
+            ))}
+          </div>
+          <input className="input" placeholder="Title" aria-label="Post title"
+            value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          <textarea className="input" rows={4} placeholder="Share details, code, or your question…"
+            aria-label="Post body" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
+          <input className="input" placeholder="Tags (comma separated)" aria-label="Tags"
+            value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} />
+          <button type="button" className="btn-primary"
+            disabled={form.title.trim().length < 4 || form.body.trim().length < 4}
+            onClick={async () => {
+              try {
+                await communities.createPost(c.id, {
+                  kind: form.kind, title: form.title, body: form.body,
+                  tags: form.tags.split(',').map((x) => x.trim()).filter(Boolean),
+                });
+                setForm({ kind: 'post', title: '', body: '', tags: '' });
+                setNotice('Posted.');
+                queryClient.invalidateQueries({ queryKey: ['community-posts'] });
+              } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not post'); }
+            }}>Publish</button>
+        </section>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <input className="input max-w-xs" placeholder="Search discussions" aria-label="Search discussions"
+          value={q} onChange={(e) => setQ(e.target.value)} />
+        {[['recent', 'Recent'], ['trending', 'Trending']].map(([k, label]) => (
+          <button key={k} type="button" onClick={() => setSort(k)}
+            className={sort === k ? 'btn-primary' : 'btn-secondary'}>{label}</button>
+        ))}
+      </div>
+      {isLoading ? <p className="text-slate-500">Loading discussions…</p>
+        : !posts?.length ? <EmptyState title="No discussions yet">Start the first conversation above.</EmptyState>
+        : <section className="grid gap-4 lg:grid-cols-2">{posts.map((p) => <PostCard key={p.id} p={p} />)}</section>}
+    </div>
+  );
+}
+
+export function PostDetailPage() {
+  const { postId = '' } = useParams();
+  const queryClient = useQueryClient();
+  const [body, setBody] = useState('');
+  const { data: p, isLoading, error } = useQuery({
+    queryKey: ['post', postId], queryFn: () => communities.post(postId),
+  });
+  if (isLoading) return <p className="text-slate-500">Loading…</p>;
+  if (error || !p) return <p role="alert" className="card text-red-700">Post not found.</p>;
+  return (
+    <div className="max-w-3xl space-y-6">
+      <PageHeader title={p.title}
+        subtitle={`by ${p.author?.name ?? 'Student'}${p.author?.college ? ` · ${p.author.college}` : ''}`} />
+      <section className="card space-y-3">
+        <p className="whitespace-pre-wrap text-sm text-slate-700">{p.body}</p>
+        <div className="flex gap-2">
+          <button type="button" className="btn-secondary !py-1.5" onClick={async () => {
+            await communities.upvote(p.id);
+            queryClient.invalidateQueries({ queryKey: ['post', postId] });
+          }}>▲ {p.upvotes} Upvote</button>
+          <button type="button" className="btn-secondary !py-1.5" onClick={() => {
+            const reason = window.prompt('Why are you reporting this post?');
+            if (reason) network.report('post', p.id, reason);
+          }}>Report</button>
+        </div>
+      </section>
+      <section className="space-y-3">
+        <h2 className="font-semibold">{p.kind === 'question' ? 'Answers & comments' : 'Comments'} ({p.comment_count})</h2>
+        {p.comments?.map((c) => (
+          <article key={c.id} className={`card !py-3 ${c.is_answer ? 'border-teal-200 bg-teal-50/50' : ''}`}>
+            <p className="text-sm"><strong>{c.author?.name ?? 'Student'}</strong>
+              {c.is_answer ? ' · Answer' : ''}</p>
+            <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{c.body}</p>
+          </article>
+        ))}
+        <div className="card space-y-3">
+          <textarea className="input" rows={3} placeholder={p.kind === 'question' ? 'Write your answer…' : 'Write a comment…'}
+            aria-label="Comment" value={body} onChange={(e) => setBody(e.target.value)} />
+          <button type="button" className="btn-primary" disabled={body.trim().length < 2}
+            onClick={async () => {
+              await communities.comment(p.id, body, p.kind === 'question');
+              setBody('');
+              queryClient.invalidateQueries({ queryKey: ['post', postId] });
+            }}>{p.kind === 'question' ? 'Post answer' : 'Comment'}</button>
+        </div>
+      </section>
+    </div>
+  );
+}
