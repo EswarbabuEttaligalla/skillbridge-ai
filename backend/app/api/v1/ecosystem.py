@@ -898,7 +898,7 @@ def put_prefs(
 
 
 # --------------------------------------------------- collaboration projects
-from datetime import UTC, datetime  # noqa: E402
+from datetime import UTC, datetime, timedelta  # noqa: E402
 
 from app.models.ecosystem import (  # noqa: E402
     CollabProject,
@@ -2011,3 +2011,216 @@ def peer_partners(
         if t in haystack:
             out.append(item)
     return out[:20]
+
+
+# ------------------------------------------------------- events/opportunities
+from app.models.ecosystem import Event, EventRegistration, SavedEvent  # noqa: E402
+
+EVENT_CATEGORIES = (
+    "hackathon|competition|workshop|webinar|festival|technical_event|"
+    "internship|placement|open_source|scholarship|other"
+)
+
+
+class EventIn(BaseModel):
+    title: str = Field(min_length=4, max_length=240)
+    description: str = Field(min_length=20, max_length=8000)
+    category: str = Field(pattern=f"^({EVENT_CATEGORIES})$")
+    mode: str = Field(default="online", pattern="^(online|offline|hybrid)$")
+    location: str | None = Field(default=None, max_length=240)
+    starts_at: datetime
+    ends_at: datetime | None = None
+    registration_deadline: datetime | None = None
+    external_url: str | None = Field(default=None, max_length=500)
+    capacity: int | None = Field(default=None, ge=1, le=100000)
+    institution_id: uuid.UUID | None = None
+
+
+def event_out(db: Session, viewer: User, e: Event) -> dict:
+    organizer = db.get(User, e.organizer_id)
+    inst = db.get(Institution, e.institution_id) if e.institution_id else None
+    reg = db.scalar(
+        select(EventRegistration).where(
+            EventRegistration.event_id == e.id, EventRegistration.user_id == viewer.id
+        )
+    )
+    return {
+        "id": e.id,
+        "title": e.title,
+        "description": e.description,
+        "category": e.category,
+        "mode": e.mode,
+        "location": e.location,
+        "starts_at": e.starts_at,
+        "ends_at": e.ends_at,
+        "registration_deadline": e.registration_deadline,
+        "external_url": e.external_url,
+        "capacity": e.capacity,
+        "verification_status": e.verification_status,
+        "organizer": public_profile(db, viewer, organizer) if organizer else None,
+        "institution_name": inst.name if inst else None,
+        "registered_count": db.scalar(
+            select(func.count()).select_from(EventRegistration).where(EventRegistration.event_id == e.id)
+        )
+        or 0,
+        "my_registration": reg.status if reg else None,
+        "is_saved": bool(
+            db.scalar(select(SavedEvent).where(SavedEvent.event_id == e.id, SavedEvent.user_id == viewer.id))
+        ),
+        "is_organizer": e.organizer_id == viewer.id,
+    }
+
+
+@router.get("/events")
+def list_events(
+    q: str = Query(default="", max_length=120),
+    category: str | None = Query(default=None, max_length=40),
+    mode: str | None = Query(default=None, max_length=20),
+    location: str | None = Query(default=None, max_length=120),
+    upcoming_only: bool = True,
+    saved_only: bool = False,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    stmt = select(Event)
+    if saved_only:
+        ids = select(SavedEvent.event_id).where(SavedEvent.user_id == user.id)
+        stmt = stmt.where(Event.id.in_(ids))
+    if upcoming_only:
+        stmt = stmt.where(Event.starts_at >= datetime.now(UTC) - timedelta(days=1))
+    if category:
+        stmt = stmt.where(Event.category == category)
+    if mode:
+        stmt = stmt.where(Event.mode == mode)
+    if location:
+        stmt = stmt.where(Event.location.ilike(f"%{location}%"))
+    if q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(or_(Event.title.ilike(like), Event.description.ilike(like)))
+    rows = db.scalars(stmt.order_by(Event.starts_at).limit(100))
+    return [event_out(db, user, e) for e in rows if not is_blocked(db, user.id, e.organizer_id)]
+
+
+@router.post("/events", status_code=status.HTTP_201_CREATED)
+def create_event(payload: EventIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Listings are always user/organiser-submitted — never fabricated.
+    Staff/platform listings tied to their institution are 'official';
+    student submissions are labelled 'community' until verified."""
+    status_value = "community"
+    if user.role == Role.platform_admin:
+        status_value = "official"
+    elif user.role in (Role.college_admin, Role.placement_officer):
+        if payload.institution_id and payload.institution_id in svc.institution_ids_of(db, user.id):
+            status_value = "official"
+        else:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "Staff listings must belong to your institution",
+            )
+    e = Event(organizer_id=user.id, verification_status=status_value, **payload.model_dump())
+    db.add(e)
+    db.commit()
+    db.refresh(e)
+    return event_out(db, user, e)
+
+
+@router.get("/events/{event_id}")
+def event_detail(event_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    e = db.get(Event, event_id)
+    if not e or is_blocked(db, user.id, e.organizer_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
+    return event_out(db, user, e)
+
+
+@router.post("/events/{event_id}/verify")
+def verify_event(
+    event_id: uuid.UUID,
+    admin: User = Depends(require_roles(Role.platform_admin)),
+    db: Session = Depends(get_db),
+):
+    e = db.get(Event, event_id)
+    if not e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
+    e.verification_status = "official"
+    notify(
+        db,
+        e.organizer_id,
+        "event_verified",
+        "Listing verified",
+        f"'{e.title}' is now an official listing.",
+        f"/events/{e.id}",
+    )
+    db.commit()
+    return event_out(db, admin, e)
+
+
+@router.post("/events/{event_id}/register")
+def register_event(event_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    e = db.get(Event, event_id)
+    if not e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
+    if e.registration_deadline:
+        deadline = e.registration_deadline
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=UTC)
+        if deadline < datetime.now(UTC):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Registration deadline passed")
+    if e.capacity:
+        count = (
+            db.scalar(
+                select(func.count()).select_from(EventRegistration).where(EventRegistration.event_id == e.id)
+            )
+            or 0
+        )
+        if count >= e.capacity:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This event is full")
+    existing = db.scalar(
+        select(EventRegistration).where(
+            EventRegistration.event_id == e.id, EventRegistration.user_id == user.id
+        )
+    )
+    if existing:
+        existing.status = "registered"
+    else:
+        db.add(EventRegistration(event_id=e.id, user_id=user.id))
+    notify(
+        db,
+        user.id,
+        "event_reminder",
+        "You're registered",
+        f"Registered for '{e.title}'. Starts {e.starts_at:%d %b %Y %H:%M} UTC.",
+        f"/events/{e.id}",
+    )
+    db.commit()
+    return {"status": "registered"}
+
+
+@router.delete("/events/{event_id}/register")
+def cancel_registration(
+    event_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    row = db.scalar(
+        select(EventRegistration).where(
+            EventRegistration.event_id == event_id, EventRegistration.user_id == user.id
+        )
+    )
+    if row:
+        db.delete(row)
+        db.commit()
+    return {"status": "cancelled"}
+
+
+@router.post("/events/{event_id}/save")
+def save_event(event_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    e = db.get(Event, event_id)
+    if not e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
+    row = db.scalar(select(SavedEvent).where(SavedEvent.event_id == e.id, SavedEvent.user_id == user.id))
+    if row:
+        db.delete(row)
+        saved = False
+    else:
+        db.add(SavedEvent(event_id=e.id, user_id=user.id))
+        saved = True
+    db.commit()
+    return {"is_saved": saved}

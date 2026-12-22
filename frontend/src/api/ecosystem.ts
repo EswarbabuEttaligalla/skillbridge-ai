@@ -175,3 +175,23 @@ export const studyGroups = {
     api(`/study-groups/${id}/sessions`, { method: 'POST', body: JSON.stringify(body) }),
   partners: (topic: string) => api<PublicStudent[]>(`/peer-partners?topic=${encodeURIComponent(topic)}`),
 };
+
+export interface AppEvent {
+  id: string; title: string; description: string; category: string; mode: string;
+  location: string | null; starts_at: string; ends_at: string | null;
+  registration_deadline: string | null; external_url: string | null;
+  capacity: number | null; verification_status: string;
+  organizer: PublicStudent | null; institution_name: string | null;
+  registered_count: number; my_registration: string | null; is_saved: boolean;
+  is_organizer: boolean;
+}
+
+export const events = {
+  list: (params: Record<string, string | undefined>) => api<AppEvent[]>(`/events${qs(params)}`),
+  get: (id: string) => api<AppEvent>(`/events/${id}`),
+  create: (body: Record<string, unknown>) =>
+    api<AppEvent>('/events', { method: 'POST', body: JSON.stringify(body) }),
+  register: (id: string) => api(`/events/${id}/register`, { method: 'POST', body: '{}' }),
+  cancel: (id: string) => api(`/events/${id}/register`, { method: 'DELETE' }),
+  save: (id: string) => api<{ is_saved: boolean }>(`/events/${id}/save`, { method: 'POST', body: '{}' }),
+};

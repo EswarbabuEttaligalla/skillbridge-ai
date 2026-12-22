@@ -1139,3 +1139,169 @@ export function StudyGroupDetailPage() {
     </div>
   );
 }
+
+import { events, type AppEvent } from '../api/ecosystem';
+
+const EVENT_CATEGORIES = [
+  ['hackathon', 'Hackathons'], ['competition', 'Coding competitions'],
+  ['workshop', 'Workshops'], ['webinar', 'Webinars'], ['festival', 'College festivals'],
+  ['technical_event', 'Technical events'], ['internship', 'Internships'],
+  ['placement', 'Placement opportunities'], ['open_source', 'Open-source programs'],
+  ['scholarship', 'Scholarships'], ['other', 'Other'],
+] as const;
+
+function EventCard({ e }: { e: AppEvent }) {
+  const queryClient = useQueryClient();
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['events'] });
+  return (
+    <article className="card space-y-2">
+      <div className="flex items-start justify-between gap-2">
+        <Link to={`/events/${e.id}`} className="font-semibold hover:text-indigo-700">{e.title}</Link>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
+          e.verification_status === 'official' ? 'bg-teal-50 text-teal-800' : 'bg-amber-50 text-amber-800'}`}>
+          {e.verification_status === 'official' ? '✓ Official' : 'Community submitted'}
+        </span>
+      </div>
+      <p className="line-clamp-2 text-sm text-slate-500">{e.description}</p>
+      <p className="text-xs text-slate-400">
+        {new Date(e.starts_at).toLocaleString()} · {e.mode}
+        {e.location ? ` · ${e.location}` : ''} · {e.registered_count} registered
+        {e.registration_deadline ? ` · Register by ${new Date(e.registration_deadline).toLocaleDateString()}` : ''}
+      </p>
+      <div className="flex gap-2">
+        {e.my_registration
+          ? <button type="button" className="btn-secondary !py-1.5"
+              onClick={async () => { await events.cancel(e.id); refresh(); }}>Cancel registration</button>
+          : <button type="button" className="btn-primary !py-1.5"
+              onClick={async () => { await events.register(e.id); refresh(); }}>Register</button>}
+        <button type="button" className="btn-secondary !py-1.5"
+          onClick={async () => { await events.save(e.id); refresh(); }}>
+          {e.is_saved ? 'Saved' : 'Save'}</button>
+      </div>
+    </article>
+  );
+}
+
+export function EventsPage() {
+  const [category, setCategory] = useState('');
+  const [mode, setMode] = useState('');
+  const [q, setQ] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState({
+    title: '', description: '', category: 'hackathon', mode: 'online',
+    location: '', starts_at: '', registration_deadline: '', external_url: '',
+  });
+  const { data, isLoading } = useQuery({
+    queryKey: ['events', category, mode, q],
+    queryFn: () => events.list({ category: category || undefined, mode: mode || undefined, q }),
+  });
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Events & Opportunities"
+        subtitle="Hackathons, workshops, internships and more — submitted by organisers and students. Official listings are verified; community listings are labelled."
+        action={<button type="button" className="btn-primary" onClick={() => setShowForm(!showForm)}>
+          {showForm ? 'Close' : 'Publish an event'}</button>} />
+      {notice && <Notice>{notice}</Notice>}
+      {showForm && (
+        <section className="card max-w-3xl space-y-3">
+          <input className="input" placeholder="Event title *" aria-label="Event title"
+            value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          <textarea className="input" rows={4} placeholder="Describe the event, eligibility and how to participate *"
+            aria-label="Description" value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <select className="input" aria-label="Category" value={form.category}
+              onChange={(e) => setForm({ ...form, category: e.target.value })}>
+              {EVENT_CATEGORIES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+            <select className="input" aria-label="Mode" value={form.mode}
+              onChange={(e) => setForm({ ...form, mode: e.target.value })}>
+              <option value="online">Online</option><option value="offline">Offline</option>
+              <option value="hybrid">Hybrid</option>
+            </select>
+            <input className="input" placeholder="Location (if offline)" aria-label="Location"
+              value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+            <input className="input" placeholder="External registration URL" aria-label="External URL"
+              value={form.external_url} onChange={(e) => setForm({ ...form, external_url: e.target.value })} />
+            <label className="text-sm">Starts *
+              <input className="input mt-1" type="datetime-local" value={form.starts_at}
+                onChange={(e) => setForm({ ...form, starts_at: e.target.value })} /></label>
+            <label className="text-sm">Registration deadline
+              <input className="input mt-1" type="datetime-local" value={form.registration_deadline}
+                onChange={(e) => setForm({ ...form, registration_deadline: e.target.value })} /></label>
+          </div>
+          <button type="button" className="btn-primary"
+            disabled={form.title.trim().length < 4 || !form.starts_at}
+            onClick={async () => {
+              try {
+                await events.create({
+                  ...form,
+                  location: form.location || null, external_url: form.external_url || null,
+                  starts_at: new Date(form.starts_at).toISOString(),
+                  registration_deadline: form.registration_deadline
+                    ? new Date(form.registration_deadline).toISOString() : null,
+                });
+                setNotice('Event published as a community listing. Official verification is done by the platform team.');
+                setShowForm(false);
+                queryClient.invalidateQueries({ queryKey: ['events'] });
+              } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not publish'); }
+            }}>Publish event</button>
+        </section>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <input className="input max-w-xs" placeholder="Search events" aria-label="Search events"
+          value={q} onChange={(e) => setQ(e.target.value)} />
+        <select className="input !w-auto" aria-label="Category" value={category}
+          onChange={(e) => setCategory(e.target.value)}>
+          <option value="">All categories</option>
+          {EVENT_CATEGORIES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+        <select className="input !w-auto" aria-label="Mode" value={mode} onChange={(e) => setMode(e.target.value)}>
+          <option value="">Online & offline</option>
+          <option value="online">Online</option><option value="offline">Offline</option>
+          <option value="hybrid">Hybrid</option>
+        </select>
+      </div>
+      {isLoading ? <p className="text-slate-500">Loading events…</p>
+        : !data?.length ? (
+          <EmptyState title="No upcoming events listed yet">
+            Events here are real submissions from organisers and students — publish one above.
+          </EmptyState>
+        ) : (
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {data.map((e) => <EventCard key={e.id} e={e} />)}
+          </section>
+        )}
+    </div>
+  );
+}
+
+export function EventDetailPage() {
+  const { eventId = '' } = useParams();
+  const { data: e, isLoading, error } = useQuery({
+    queryKey: ['event', eventId], queryFn: () => events.get(eventId),
+  });
+  if (isLoading) return <p className="text-slate-500">Loading event…</p>;
+  if (error || !e) return <p role="alert" className="card text-red-700">Event not found.</p>;
+  return (
+    <div className="max-w-3xl space-y-6">
+      <PageHeader title={e.title}
+        subtitle={`${e.verification_status === 'official' ? '✓ Official listing' : 'Community-submitted listing'} · ${e.category.replace('_', ' ')}`} />
+      <section className="card space-y-3 text-sm">
+        <p className="whitespace-pre-wrap text-slate-700">{e.description}</p>
+        <p><strong>When:</strong> {new Date(e.starts_at).toLocaleString()}</p>
+        <p><strong>Mode:</strong> {e.mode}{e.location ? ` · ${e.location}` : ''}</p>
+        {e.registration_deadline && <p><strong>Register by:</strong> {new Date(e.registration_deadline).toLocaleString()}</p>}
+        <p><strong>Organiser:</strong> {e.organizer?.name ?? '—'}{e.institution_name ? ` · ${e.institution_name}` : ''}</p>
+        <p><strong>Registered:</strong> {e.registered_count}{e.capacity ? ` / ${e.capacity}` : ''}</p>
+        {e.external_url && (
+          <a className="font-medium text-indigo-600" href={e.external_url} target="_blank" rel="noreferrer">
+            External registration page</a>
+        )}
+        <EventCard e={e} />
+      </section>
+    </div>
+  );
+}

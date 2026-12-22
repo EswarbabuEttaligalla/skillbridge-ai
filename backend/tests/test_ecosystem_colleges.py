@@ -319,3 +319,31 @@ def test_study_groups_and_peer_partners(client):
     )
     detail = client.get(f"/api/v1/study-groups/{gid}", headers=hb).json()
     assert detail["total_minutes"] == 90 and len(detail["sessions"]) == 1
+
+
+def test_events_community_vs_official_registration(client, admin_headers):
+    a = register_student(client, email="event-a@example.com", name="Event A")
+    b = register_student(client, email="event-b@example.com", name="Event B")
+    ha, hb = auth_headers(a), auth_headers(b)
+    payload = {
+        "title": "Inter-college hackathon",
+        "category": "hackathon",
+        "mode": "hybrid",
+        "location": "Pune",
+        "starts_at": "2027-02-01T09:00:00Z",
+        "registration_deadline": "2027-01-25T23:59:00Z",
+        "description": "A 24-hour hackathon for students from all colleges. Teams of four.",
+    }
+    res = client.post("/api/v1/events", headers=ha, json=payload)
+    assert res.status_code == 201, res.text
+    event = res.json()
+    assert event["verification_status"] == "community"  # student-submitted, labelled
+    assert (
+        client.post(f"/api/v1/events/{event['id']}/register", headers=hb, json={}).json()["status"]
+        == "registered"
+    )
+    assert client.post(f"/api/v1/events/{event['id']}/save", headers=hb, json={}).json()["is_saved"]
+    listed = client.get("/api/v1/events", headers=hb, params={"category": "hackathon"}).json()
+    assert listed and listed[0]["my_registration"] == "registered"
+    verified = client.post(f"/api/v1/events/{event['id']}/verify", headers=admin_headers, json={})
+    assert verified.json()["verification_status"] == "official"

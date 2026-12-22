@@ -418,3 +418,13 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   finder by topic. Migration `c1e5a006`.
 - Tests: study-group/partner backend test passed; Ruff clean; frontend
   typecheck clean, 5 tests passed.
+
+## Ecosystem Phase 7 — events & opportunities
+- User/organiser-submitted listings only (never fabricated): hackathons,
+  competitions, workshops, webinars, festivals, internships, placements,
+  open-source, scholarships; search/filter category/mode/location,
+  registration with deadline/capacity, save, in-app reminder notification,
+  official (staff/platform or admin-verified) vs community labelling.
+  Migration `c1e5a007`.
+- Tests: events backend test passed; Ruff clean; frontend typecheck
+  clean, 5 tests passed.
