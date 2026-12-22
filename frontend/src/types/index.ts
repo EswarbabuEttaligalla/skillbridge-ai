@@ -45,6 +45,9 @@ export interface StudentProfile {
   institution_id: string | null;
   institution_name: string | null;
   affiliation_status: string | null;
+  display_name: string | null; headline: string | null;
+  achievements: string[]; certifications: string[]; learning_interests: string[];
+  availability: string | null; is_public: boolean; visibility: Record<string, boolean>;
   department_id: string | null;
   department_name: string | null;
   profile_completeness: number;

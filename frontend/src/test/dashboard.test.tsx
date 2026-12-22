@@ -19,7 +19,7 @@ const profile: StudentProfile = {
   preferred_learning_format: 'hands_on_projects', preparation_goals: null,
   target_preparation_months: 8, weekly_study_hours: 10,
   github_url: null, linkedin_url: null, portfolio_url: null, profile_photo_url: null,
-  institution_id: 'i1', institution_name: 'Institute INST-A', affiliation_status: 'verified',
+  institution_id: 'i1', institution_name: 'Institute INST-A', affiliation_status: 'verified', display_name: null, headline: null, achievements: [], certifications: [], learning_interests: [], availability: null, is_public: true, visibility: {},
   department_id: 'd1', department_name: 'Computer Science',
   profile_completeness: 62, updated_at: '2026-12-21T00:00:00Z',
 };

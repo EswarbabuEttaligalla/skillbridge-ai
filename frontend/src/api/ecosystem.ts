@@ -32,3 +32,25 @@ export const eco = {
     api<CollegeRequest>('/college-requests', { method: 'POST', body: JSON.stringify(body) }),
   myCollegeRequests: () => api<CollegeRequest[]>('/college-requests/mine'),
 };
+
+export interface PublicStudent {
+  user_id: string; name: string; headline: string | null; photo_url: string | null;
+  college: string | null; college_id: string | null; affiliation_status: string | null;
+  city: string | null; state: string | null; degree: string | null;
+  department: string | null; graduation_year: number | null; bio: string | null;
+  target_roles: string[]; career_interests: string | null; learning_interests: string[];
+  availability: string | null; achievements: string[]; certifications: string[];
+  github_url: string | null; linkedin_url: string | null; portfolio_url: string | null;
+  skills: { name: string; evidence: string }[]; verified_skills: string[];
+  projects: { title: string; status: string; github_url: string | null }[];
+  profile_completeness: number; connection_status: string | null;
+  connection_id: string | null; connection_direction: string | null;
+  is_following: boolean; is_self: boolean; shared?: string[];
+}
+
+export const discover = {
+  students: (params: Record<string, string | number | undefined>) =>
+    api<{ items: PublicStudent[]; total: number }>(`/discover/students${qs(params)}`),
+  recommended: () => api<PublicStudent[]>('/discover/recommended'),
+  publicProfile: (id: string) => api<PublicStudent>(`/students/${id}/public-profile`),
+};

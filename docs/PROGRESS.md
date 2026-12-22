@@ -371,3 +371,15 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   FRONTEND_URL requirement (4 passed on rerun); Ruff clean; frontend
   typecheck clean, 5 tests passed, production build passed.
 - Live-tested: not yet (deploys from main after push; verify /health).
+
+## Ecosystem Phase 2 — public profiles & cross-college discovery
+- Public profile fields (display name, headline, achievements,
+  certifications, learning interests, availability, is_public, visibility),
+  `GET /discover/students` (name/college/city/skill/department/year/
+  interest/role/project filters), `GET /discover/recommended`
+  (deterministic shared-interest matching), `GET /students/{id}/public-profile`.
+  Emails/phones/scores never exposed; verified skills = assessment evidence only.
+- Migration `c1e5a002` additive. Frontend: Discover page, public profile
+  page, public-profile editor with privacy toggle.
+- Tests: discovery/privacy backend test passed; Ruff clean; frontend
+  typecheck clean, 5 tests passed.

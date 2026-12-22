@@ -168,3 +168,192 @@ export function CollegeDetailPage() {
     </div>
   );
 }
+
+import { useSearchParams } from 'react-router-dom';
+import { discover, type PublicStudent } from '../api/ecosystem';
+import { profileService } from '../api/services';
+import type { StudentProfile } from '../types';
+
+export function StudentCard({ s }: { s: PublicStudent }) {
+  return (
+    <article className="card space-y-2">
+      <div className="flex items-center gap-3">
+        <span aria-hidden="true" className="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-100 font-bold text-indigo-700">
+          {s.name.split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()}
+        </span>
+        <div className="min-w-0">
+          <Link to={`/students/${s.user_id}/public`} className="font-semibold hover:text-indigo-700">{s.name}</Link>
+          <p className="truncate text-xs text-slate-500">{s.headline ?? s.target_roles[0] ?? 'Student'}</p>
+        </div>
+      </div>
+      <p className="text-sm text-slate-500">
+        {[s.college, s.department, s.graduation_year ? `Class of ${s.graduation_year}` : null]
+          .filter(Boolean).join(' · ') || 'College not listed'}
+        {s.affiliation_status === 'verified' ? ' ✓ verified' : ''}
+      </p>
+      {s.shared && s.shared.length > 0 && (
+        <p className="text-xs text-teal-700">{s.shared.join(' · ')}</p>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        {s.skills.slice(0, 5).map((sk) => (
+          <span key={sk.name} className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+            sk.evidence === 'ASSESSMENT_VERIFIED' ? 'bg-teal-50 text-teal-800' : 'bg-slate-100 text-slate-600'}`}>
+            {sk.name}{sk.evidence === 'ASSESSMENT_VERIFIED' ? ' ✓' : ''}
+          </span>
+        ))}
+      </div>
+      {s.availability && <p className="text-xs text-slate-400">{s.availability}</p>}
+    </article>
+  );
+}
+
+export function DiscoverPage() {
+  const [params] = useSearchParams();
+  const [q, setQ] = useState('');
+  const [skill, setSkill] = useState('');
+  const [city, setCity] = useState('');
+  const [year, setYear] = useState('');
+  const college = params.get('college') ?? undefined;
+  const { data, isLoading } = useQuery({
+    queryKey: ['discover', q, skill, city, year, college],
+    queryFn: () => discover.students({
+      q, skill, city, college_id: college,
+      graduation_year: year ? Number(year) : undefined, limit: 30,
+    }),
+  });
+  const { data: recommended } = useQuery({ queryKey: ['recommended'], queryFn: discover.recommended });
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Discover Students"
+        subtitle="Find students across colleges by name, skill, city or graduation year. ✓ marks assessment-verified skills." />
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <input className="input" placeholder="Search by name" aria-label="Search by name" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="input" placeholder="Skill (e.g. Python)" aria-label="Filter by skill" value={skill} onChange={(e) => setSkill(e.target.value)} />
+        <input className="input" placeholder="City" aria-label="Filter by city" value={city} onChange={(e) => setCity(e.target.value)} />
+        <input className="input" placeholder="Graduation year" aria-label="Filter by graduation year" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />
+      </div>
+      {recommended && recommended.length > 0 && !q && !skill && (
+        <section className="space-y-3">
+          <h2 className="font-semibold">Recommended for you</h2>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {recommended.slice(0, 6).map((s) => <StudentCard key={s.user_id} s={s} />)}
+          </div>
+        </section>
+      )}
+      {isLoading ? <p className="text-slate-500">Finding students…</p>
+        : !data?.items.length ? (
+          <EmptyState title="No students match yet">
+            Try broader filters. Students appear here when their profile is public.
+          </EmptyState>
+        ) : (
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {data.items.map((s) => <StudentCard key={s.user_id} s={s} />)}
+          </section>
+        )}
+    </div>
+  );
+}
+
+export function PublicProfilePage() {
+  const { userId = '' } = useParams();
+  const { data: s, isLoading, error } = useQuery({
+    queryKey: ['public-profile', userId], queryFn: () => discover.publicProfile(userId),
+  });
+  if (isLoading) return <p className="text-slate-500">Loading profile…</p>;
+  if (error || !s) return <p role="alert" className="card text-red-700">This profile is private or unavailable.</p>;
+  return (
+    <div className="max-w-3xl space-y-6">
+      <PageHeader title={s.name} subtitle={s.headline ?? undefined} />
+      <section className="card space-y-3">
+        <p className="text-sm text-slate-600">
+          {[s.college, s.department, s.degree, s.graduation_year ? `Class of ${s.graduation_year}` : null]
+            .filter(Boolean).join(' · ')}
+          {s.affiliation_status ? ` · Affiliation: ${s.affiliation_status}` : ''}
+        </p>
+        {s.bio && <p className="text-sm text-slate-600">{s.bio}</p>}
+        {s.target_roles.length > 0 && <p className="text-sm"><strong>Target roles:</strong> {s.target_roles.join(', ')}</p>}
+        {s.learning_interests.length > 0 && <p className="text-sm"><strong>Learning:</strong> {s.learning_interests.join(', ')}</p>}
+        {s.availability && <p className="text-sm"><strong>Availability:</strong> {s.availability}</p>}
+        <div className="flex flex-wrap gap-1.5">
+          {s.skills.map((sk) => (
+            <span key={sk.name} title={sk.evidence} className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+              sk.evidence === 'ASSESSMENT_VERIFIED' ? 'bg-teal-50 text-teal-800' : 'bg-slate-100 text-slate-600'}`}>
+              {sk.name} · {sk.evidence.replaceAll('_', ' ').toLowerCase()}
+            </span>
+          ))}
+        </div>
+        {s.projects.length > 0 && (
+          <div className="text-sm"><strong>Projects</strong>
+            <ul className="mt-1 list-disc pl-5 text-slate-600">
+              {s.projects.map((p) => <li key={p.title}>{p.title} ({p.status.replace('_', ' ')})</li>)}
+            </ul></div>
+        )}
+        {s.achievements.length > 0 && <p className="text-sm"><strong>Achievements:</strong> {s.achievements.join('; ')}</p>}
+        {s.certifications.length > 0 && <p className="text-sm"><strong>Certifications:</strong> {s.certifications.join('; ')}</p>}
+        <div className="flex flex-wrap gap-3 text-sm font-medium text-indigo-600">
+          {s.github_url && <a href={s.github_url} target="_blank" rel="noreferrer">GitHub</a>}
+          {s.linkedin_url && <a href={s.linkedin_url} target="_blank" rel="noreferrer">LinkedIn</a>}
+          {s.portfolio_url && <a href={s.portfolio_url} target="_blank" rel="noreferrer">Portfolio</a>}
+        </div>
+        <ConnectionActions s={s} />
+      </section>
+    </div>
+  );
+}
+
+export function PublicProfileEditor({ profile }: { profile: StudentProfile }) {
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState({
+    display_name: profile.display_name ?? '', headline: profile.headline ?? '',
+    learning_interests: (profile.learning_interests ?? []).join(', '),
+    achievements: (profile.achievements ?? []).join(', '),
+    certifications: (profile.certifications ?? []).join(', '),
+    availability: profile.availability ?? '', is_public: profile.is_public,
+  });
+  const [notice, setNotice] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: () => profileService.update({
+      display_name: form.display_name || null, headline: form.headline || null,
+      learning_interests: form.learning_interests.split(',').map((x) => x.trim()).filter(Boolean),
+      achievements: form.achievements.split(',').map((x) => x.trim()).filter(Boolean),
+      certifications: form.certifications.split(',').map((x) => x.trim()).filter(Boolean),
+      availability: form.availability || null, is_public: form.is_public,
+    }),
+    onSuccess: () => { setNotice('Public profile saved.'); queryClient.invalidateQueries({ queryKey: ['my-profile'] }); },
+    onError: (e) => setNotice(e instanceof Error ? e.message : 'Could not save'),
+  });
+  const field = (label: string, key: keyof typeof form, placeholder = '') => (
+    <label className="text-sm">{label}
+      <input className="input mt-1" placeholder={placeholder} value={String(form[key])}
+        onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+    </label>
+  );
+  return (
+    <section className="card space-y-4">
+      <h2 className="font-semibold">Public student profile</h2>
+      <p className="text-sm text-slate-500">
+        Shown to students from other colleges when public. Email, phone and assessment
+        scores are never shown. Verified skills come only from assessments.
+      </p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {field('Display name', 'display_name')}
+        {field('Headline', 'headline', 'Aspiring backend developer')}
+        {field('Learning interests (comma separated)', 'learning_interests', 'DSA, Machine Learning')}
+        {field('Availability', 'availability', 'Open to project collaboration')}
+        {field('Achievements (comma separated)', 'achievements')}
+        {field('Certifications (comma separated)', 'certifications')}
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={form.is_public}
+          onChange={(e) => setForm({ ...form, is_public: e.target.checked })} />
+        Make my profile discoverable by students from other colleges
+      </label>
+      {notice && <Notice>{notice}</Notice>}
+      <button type="button" className="btn-primary" disabled={save.isPending}
+        onClick={() => save.mutate()}>Save public profile</button>
+    </section>
+  );
+}
+
+// Replaced with full connection actions in Phase 3.
+function ConnectionActions(_props: { s: PublicStudent }) { return null; }

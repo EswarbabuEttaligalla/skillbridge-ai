@@ -92,3 +92,33 @@ def test_missing_college_request_admin_approval(client, admin_headers):
     assert res.json()["status"] == "approved"
     found = client.get("/api/v1/colleges", params={"q": "gamma"}).json()
     assert len(found) == 1 and found[0]["city"] == "Jaipur"
+
+
+def test_discovery_public_profile_privacy(client, admin_headers):
+    a = register_student(client, email="disc-a@example.com", name="Asha Rao")
+    b = register_student(client, email="disc-b@example.com", name="Bala Kumar")
+    ha, hb = auth_headers(a), auth_headers(b)
+    # B completes public profile fields.
+    res = client.put(
+        "/api/v1/students/me/profile",
+        headers=hb,
+        json={
+            "headline": "Aspiring backend developer",
+            "learning_interests": ["DSA", "Backend"],
+            "availability": "Open to project collaboration",
+            "achievements": ["Hackathon finalist"],
+            "is_public": True,
+        },
+    )
+    assert res.status_code == 200, res.text
+    found = client.get("/api/v1/discover/students", headers=ha, params={"q": "Bala"})
+    assert found.status_code == 200, found.text
+    items = found.json()["items"]
+    assert len(items) == 1
+    assert items[0]["headline"] == "Aspiring backend developer"
+    assert "email" not in items[0] and "phone" not in items[0]
+    # Private profile disappears from discovery and direct view.
+    client.put("/api/v1/students/me/profile", headers=hb, json={"is_public": False})
+    assert client.get("/api/v1/discover/students", headers=ha, params={"q": "Bala"}).json()["items"] == []
+    uid = items[0]["user_id"]
+    assert client.get(f"/api/v1/students/{uid}/public-profile", headers=ha).status_code == 404

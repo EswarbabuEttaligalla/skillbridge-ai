@@ -141,6 +141,14 @@ class ProfileOut(BaseModel):
     affiliation_status: str | None = None
     department_id: uuid.UUID | None = None
     department_name: str | None = None
+    display_name: str | None = None
+    headline: str | None = None
+    achievements: list[str] = []
+    certifications: list[str] = []
+    learning_interests: list[str] = []
+    availability: str | None = None
+    is_public: bool = True
+    visibility: dict = {}
     profile_completeness: int  # 0-100, computed from real filled fields
     updated_at: datetime
 
@@ -168,6 +176,14 @@ class ProfileUpdateIn(BaseModel):
     portfolio_url: str | None = Field(default=None, max_length=500)
     profile_photo_url: str | None = Field(default=None, max_length=500)
     department_id: uuid.UUID | None = None
+    display_name: str | None = Field(default=None, max_length=160)
+    headline: str | None = Field(default=None, max_length=200)
+    achievements: list[str] | None = Field(default=None, max_length=20)
+    certifications: list[str] | None = Field(default=None, max_length=20)
+    learning_interests: list[str] | None = Field(default=None, max_length=20)
+    availability: str | None = Field(default=None, max_length=60)
+    is_public: bool | None = None
+    visibility: dict | None = None
 
     @field_validator("target_roles", "secondary_target_roles")
     @classmethod

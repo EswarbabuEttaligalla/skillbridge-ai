@@ -5,6 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { institutionService, profileService } from '../api/services';
 import { Notice, PageHeader } from '../components/ui';
+import { PublicProfileEditor } from './EcosystemPages';
 
 export const TARGET_ROLE_OPTIONS = [
   'Software Developer', 'Backend Developer', 'Frontend Developer', 'Full Stack Developer',
@@ -254,6 +255,7 @@ export default function ProfilePage() {
           {hasUnsaved && <span className="text-sm font-medium text-amber-700">Unsaved changes</span>}
         </div>
       </form>
+      <PublicProfileEditor profile={profile} />
     </div>
   );
 }

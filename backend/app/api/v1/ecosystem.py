@@ -18,16 +18,20 @@ from app.db.session import get_db
 from app.models.ecosystem import (
     Block,
     Connection,
+    Follow,
     InstitutionRequest,
     Notification,
     NotificationPreference,
 )
 from app.models.entities import (
+    Department,
     Institution,
     InstitutionMembership,
     Role,
+    StudentProfile,
     User,
 )
+from app.models.platform import EvidenceType, Project, Skill, StudentProject, StudentSkill
 from app.services import core as svc
 
 router = APIRouter(tags=["ecosystem"])
@@ -394,3 +398,192 @@ def decide_college_request(
     svc.audit(db, admin.id, "college.request_decide", str(r.id), approve=payload.approve)
     db.commit()
     return _request_out(r)
+
+
+# ------------------------------------------------------- public profiles
+
+
+def public_profile(db: Session, viewer: User, student: User) -> dict | None:
+    profile = db.scalar(select(StudentProfile).where(StudentProfile.user_id == student.id))
+    if not profile:
+        return None
+    if student.id != viewer.id and (not profile.is_public or is_blocked(db, viewer.id, student.id)):
+        return None
+    vis = profile.visibility or {}
+    memberships = svc.memberships_of(db, student.id)
+    m = memberships[0] if memberships else None
+    inst = db.get(Institution, m.institution_id) if m else None
+    dept = db.get(Department, m.department_id) if m and m.department_id else None
+    skills = []
+    if vis.get("skills", True):
+        rows = db.execute(
+            select(StudentSkill, Skill)
+            .join(Skill, Skill.id == StudentSkill.skill_id)
+            .where(StudentSkill.user_id == student.id)
+        ).all()
+        best: dict[str, str] = {}
+        order = {
+            EvidenceType.self_reported: 0,
+            EvidenceType.resume_mentioned: 1,
+            EvidenceType.project_evidenced: 2,
+            EvidenceType.interview_evidenced: 3,
+            EvidenceType.assessment_verified: 4,
+        }
+        for ss, sk in rows:
+            if sk.name not in best or order[ss.evidence_type] > order[EvidenceType(best[sk.name])]:
+                best[sk.name] = ss.evidence_type.value
+        skills = [{"name": n, "evidence": e} for n, e in sorted(best.items())]
+    projects = []
+    if vis.get("projects", True):
+        rows = db.execute(
+            select(StudentProject, Project)
+            .join(Project, Project.id == StudentProject.project_id)
+            .where(
+                StudentProject.user_id == student.id,
+                StudentProject.status.in_(["in_progress", "completed"]),
+            )
+        ).all()
+        projects = [{"title": p.title, "status": sp.status, "github_url": sp.github_url} for sp, p in rows]
+    conn = connection_between(db, viewer.id, student.id) if viewer.id != student.id else None
+    following = bool(
+        db.scalar(select(Follow).where(Follow.follower_id == viewer.id, Follow.followee_id == student.id))
+    )
+    return {
+        "user_id": student.id,
+        "name": profile.display_name or student.full_name,
+        "headline": profile.headline,
+        "photo_url": profile.profile_photo_url,
+        "college": inst.name if inst else None,
+        "college_id": inst.id if inst else None,
+        "affiliation_status": m.affiliation_status if m else None,
+        "city": inst.city if inst else None,
+        "state": inst.state if inst else None,
+        "degree": profile.degree,
+        "department": dept.name if dept else profile.specialisation,
+        "graduation_year": profile.graduation_year,
+        "bio": profile.bio if vis.get("bio", True) else None,
+        "target_roles": profile.target_roles or [],
+        "career_interests": profile.career_interests,
+        "learning_interests": profile.learning_interests or [],
+        "availability": profile.availability,
+        "achievements": profile.achievements or [],
+        "certifications": profile.certifications or [],
+        "github_url": profile.github_url if vis.get("links", True) else None,
+        "linkedin_url": profile.linkedin_url if vis.get("links", True) else None,
+        "portfolio_url": profile.portfolio_url if vis.get("links", True) else None,
+        "skills": skills,
+        "verified_skills": [s["name"] for s in skills if s["evidence"] == "ASSESSMENT_VERIFIED"],
+        "projects": projects,
+        "profile_completeness": svc.profile_completeness(profile, bool(m)),
+        "connection_status": conn.status if conn else None,
+        "connection_id": conn.id if conn else None,
+        "connection_direction": (
+            "outgoing" if conn and conn.requester_id == viewer.id else "incoming" if conn else None
+        ),
+        "is_following": following,
+        "is_self": viewer.id == student.id,
+    }
+
+
+@router.get("/discover/students")
+def discover_students(
+    q: str = Query(default="", max_length=120),
+    college_id: uuid.UUID | None = None,
+    city: str | None = Query(default=None, max_length=120),
+    skill: str | None = Query(default=None, max_length=80),
+    department: str | None = Query(default=None, max_length=120),
+    graduation_year: int | None = None,
+    career_interest: str | None = Query(default=None, max_length=120),
+    target_role: str | None = Query(default=None, max_length=80),
+    has_projects: bool = False,
+    limit: int = Query(default=30, ge=1, le=60),
+    offset: int = Query(default=0, ge=0),
+    viewer: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    stmt = (
+        select(User)
+        .join(StudentProfile, StudentProfile.user_id == User.id)
+        .where(
+            User.role == Role.student,
+            User.is_active.is_(True),
+            StudentProfile.is_public.is_(True),
+            User.id != viewer.id,
+        )
+    )
+    blocked = blocked_ids(db, viewer.id)
+    if blocked:
+        stmt = stmt.where(User.id.not_in(blocked))
+    if q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(or_(User.full_name.ilike(like), StudentProfile.display_name.ilike(like)))
+    if graduation_year:
+        stmt = stmt.where(StudentProfile.graduation_year == graduation_year)
+    if department:
+        stmt = stmt.where(StudentProfile.specialisation.ilike(f"%{department}%"))
+    if career_interest:
+        stmt = stmt.where(StudentProfile.career_interests.ilike(f"%{career_interest}%"))
+    users = list(db.scalars(stmt.limit(500)))
+    # Membership/skill/project filters applied on the bounded candidate set.
+    out = []
+    for u in users:
+        m = svc.memberships_of(db, u.id)
+        inst = db.get(Institution, m[0].institution_id) if m else None
+        if college_id and (not inst or inst.id != college_id):
+            continue
+        if city and (not inst or not inst.city or city.lower() not in inst.city.lower()):
+            continue
+        payload = public_profile(db, viewer, u)
+        if not payload:
+            continue
+        if skill and skill.lower() not in [s["name"].lower() for s in payload["skills"]]:
+            continue
+        if target_role and target_role not in payload["target_roles"]:
+            continue
+        if has_projects and not payload["projects"]:
+            continue
+        out.append(payload)
+    total = len(out)
+    return {"items": out[offset : offset + limit], "total": total}
+
+
+@router.get("/discover/recommended")
+def recommended_students(
+    limit: int = Query(default=10, ge=1, le=30),
+    viewer: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    """Deterministic similarity: shared target roles, learning interests,
+    verified/self skills and college. No invented scores shown to users
+    beyond a plain 'shared interests' list."""
+    mine = public_profile(db, viewer, viewer)
+    my_roles = set(mine["target_roles"]) if mine else set()
+    my_interests = {i.lower() for i in (mine["learning_interests"] if mine else [])}
+    my_skills = {s["name"].lower() for s in (mine["skills"] if mine else [])}
+    result = discover_students(limit=60, viewer=viewer, db=db)
+    scored = []
+    for item in result["items"]:
+        shared = []
+        shared += [f"Target role: {r}" for r in item["target_roles"] if r in my_roles]
+        shared += [f"Interest: {i}" for i in item["learning_interests"] if i.lower() in my_interests]
+        shared += [f"Skill: {s['name']}" for s in item["skills"] if s["name"].lower() in my_skills]
+        if mine and item["college_id"] and item["college_id"] == mine["college_id"]:
+            shared.append("Same college")
+        if item["availability"] and "project" in item["availability"].lower():
+            shared.append("Open to project collaboration")
+        scored.append((len(shared), {**item, "shared": shared[:5]}))
+    scored.sort(key=lambda x: -x[0])
+    return [item for _, item in scored[:limit]]
+
+
+@router.get("/students/{user_id}/public-profile")
+def student_public_profile(
+    user_id: uuid.UUID, viewer: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    student = db.get(User, user_id)
+    if not student or student.role != Role.student:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Student not found")
+    payload = public_profile(db, viewer, student)
+    if not payload:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Student not found")
+    return payload

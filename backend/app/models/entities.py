@@ -187,6 +187,16 @@ class StudentProfile(Base, TimestampMixin):
     preferred_learning_format: Mapped[str | None] = mapped_column(String(40))
     preparation_goals: Mapped[str | None] = mapped_column(Text)
     target_preparation_months: Mapped[int | None] = mapped_column(Integer)
+    # Public ecosystem profile (Phase 2). is_public controls discoverability;
+    # visibility toggles individual sections. Email/phone are never public.
+    display_name: Mapped[str | None] = mapped_column(String(160))
+    headline: Mapped[str | None] = mapped_column(String(200))
+    achievements: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    certifications: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    learning_interests: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    availability: Mapped[str | None] = mapped_column(String(60))
+    is_public: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+    visibility: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     user: Mapped[User] = relationship(back_populates="profile")
 
