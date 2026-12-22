@@ -141,6 +141,7 @@ export const platform = {
   selfReport: (skill: string, proficiency: number) =>
     api('/students/me/skills/self-reported', { method: 'POST', body: JSON.stringify({ skill, proficiency }) }),
   skillGap: (role?: string) => api<GapReport>(`/students/me/skill-gap${role ? `?role=${encodeURIComponent(role)}` : ''}`),
+  adaptiveLearning: () => api<Record<string, any>>('/learning/adaptive'),
   compareCareers: (roles: string[]) =>
     api<{ roles: Array<{ career_role: string; weighted_coverage_percent: number; top_gaps: string[] }>;
           transferable_skills: string[] }>(`/careers/compare?roles=${encodeURIComponent(roles.join(','))}`),

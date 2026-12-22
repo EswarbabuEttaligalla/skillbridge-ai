@@ -213,6 +213,13 @@ def _own_attempt(db: Session, user: User, attempt_id: uuid.UUID) -> AssessmentAt
     return attempt
 
 
+@router.get("/learning/adaptive")
+def adaptive(user: User = Depends(student_only), db: Session = Depends(get_db)):
+    from app.services.intelligence import adaptive_learning
+
+    return adaptive_learning(db, user)
+
+
 @router.get("/assessments/categories")
 def assessment_categories(user: User = Depends(student_only), db: Session = Depends(get_db)):
     ensure_catalogue(db)

@@ -521,3 +521,107 @@ def project_team_recommendations(db: Session, user: User, project_id: uuid.UUID)
     result["teammates"] = [t for t in result["teammates"] if uuid.UUID(t["user_id"]) not in members][:10]
     result["project"] = {"id": str(project.id), "title": project.title, "roles_needed": project.roles_needed}
     return result
+
+
+# --------------------------------------------------------------- Phase 5
+def adaptive_learning(db: Session, user: User) -> dict:
+    """Weak topics, spaced repetition, neglected goals, roadmap adaptation.
+
+    Computed from history; never lowers verified proficiency or edits
+    historical results.
+    """
+    import datetime
+
+    from app.models.ecosystem import WeeklyGoal
+
+    ctx = mentor_context(db, user)
+    attempts = db.scalars(
+        select(AssessmentAttempt)
+        .where(AssessmentAttempt.user_id == user.id, AssessmentAttempt.status == "completed")
+        .order_by(AssessmentAttempt.completed_at.asc())
+    ).all()
+    topic_history: dict[str, list[dict]] = {}
+    for a in attempts:
+        for topic, score in (a.topic_scores or {}).items():
+            try:
+                topic_history.setdefault(topic, []).append({"score": float(score), "date": a.completed_at})
+            except (TypeError, ValueError):
+                continue
+        topic_history.setdefault(a.category, []).append(
+            {"score": float(a.score_percent or 0), "date": a.completed_at}
+        )
+    today = datetime.datetime.now(datetime.UTC)
+    weak, schedule = [], []
+    for topic, hist in topic_history.items():
+        latest = hist[-1]["score"]
+        first = hist[0]["score"]
+        if latest < 70:
+            weak.append(
+                {
+                    "topic": topic,
+                    "latest_score": latest,
+                    "attempts": len(hist),
+                    "improvement": round(latest - first, 1),
+                }
+            )
+        # Spaced repetition: interval grows with score (1/3/7/14/30 days).
+        interval = 1 if latest < 50 else 3 if latest < 70 else 7 if latest < 85 else 14 if latest < 95 else 30
+        last_date = hist[-1]["date"]
+        if last_date and last_date.tzinfo is None:
+            last_date = last_date.replace(tzinfo=datetime.UTC)
+        due = (last_date + datetime.timedelta(days=interval)) if last_date else today
+        schedule.append(
+            {
+                "topic": topic,
+                "interval_days": interval,
+                "due_date": due.date().isoformat(),
+                "overdue": due <= today,
+                "reason": f"Latest score {latest:g}% → review in {interval} day(s) before reassessment.",
+            }
+        )
+    weak.sort(key=lambda w: w["latest_score"])
+    schedule.sort(key=lambda s: s["due_date"])
+    goals = db.scalars(
+        select(WeeklyGoal)
+        .where(WeeklyGoal.user_id == user.id)
+        .order_by(WeeklyGoal.week_start.desc())
+        .limit(10)
+    ).all()
+    neglected = [
+        {
+            "title": g.title,
+            "progress": f"{g.progress_count}/{g.target_count}",
+            "week_start": str(g.week_start),
+            "suggestion": "Break this goal into one 25-minute session today or rescope it.",
+        }
+        for g in goals
+        if g.target_count and g.progress_count / g.target_count < 0.5
+    ]
+    facts = ctx["verified_facts"]
+    adaptation = (
+        "Roadmap pace is healthy; keep current weekly hours."
+        if facts["roadmap_tasks_total"] and facts["roadmap_tasks_done"] / facts["roadmap_tasks_total"] >= 0.5
+        else "Roadmap completion is behind; focus on the single top gap this week and reduce parallel topics."
+        if facts["roadmap_tasks_total"]
+        else "No active roadmap; generate one from your priority gaps."
+    )
+    return {
+        "engine": ENGINE,
+        "weak_topics": weak[:8],
+        "revise_next": weak[0] if weak else None,
+        "spaced_repetition": schedule[:10],
+        "neglected_goals": neglected,
+        "roadmap_adaptation": adaptation,
+        "project_recommendations": _project_recommendations(db, user.id, ctx["priority_gaps"]),
+        "improvement": [
+            {
+                "topic": t,
+                "from": h[0]["score"],
+                "to": h[-1]["score"],
+                "change": round(h[-1]["score"] - h[0]["score"], 1),
+            }
+            for t, h in topic_history.items()
+            if len(h) > 1
+        ],
+        "note": "Recommendations only; verified proficiency and history are never modified.",
+    }

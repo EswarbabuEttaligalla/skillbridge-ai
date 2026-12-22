@@ -15,6 +15,7 @@ export function SkillGapPage() {
     queryKey: ['skill-gap', role],
     queryFn: () => platform.skillGap(role || undefined),
   });
+  const { data: adaptive } = useQuery({ queryKey: ['adaptive'], queryFn: platform.adaptiveLearning });
   const chartData = (report?.items ?? []).map((item) => ({
     skill: item.skill,
     Verified: item.verified_proficiency ?? 0,
@@ -32,6 +33,20 @@ export function SkillGapPage() {
           {(careers ?? []).map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
         </select>
       </div>
+      {adaptive && (
+        <section className="card space-y-2" aria-label="Adaptive learning">
+          <h2 className="font-semibold">Adaptive learning</h2>
+          <p className="text-xs text-slate-500">Engine: local-deterministic-nlp · recommendations never change verified proficiency.</p>
+          <p className="text-sm">{adaptive.roadmap_adaptation}</p>
+          {adaptive.revise_next && <p className="text-sm">Revise next: <strong>{adaptive.revise_next.topic}</strong> (latest {adaptive.revise_next.latest_score}%)</p>}
+          {(adaptive.spaced_repetition ?? []).slice(0, 5).map((s: any) => (
+            <p key={s.topic} className="text-sm text-slate-600">{s.topic}: review by {s.due_date}{s.overdue ? ' (overdue)' : ''} — {s.reason}</p>
+          ))}
+          {(adaptive.neglected_goals ?? []).map((g: any) => (
+            <p key={g.title} className="text-sm text-amber-700">Neglected goal: {g.title} ({g.progress}) — {g.suggestion}</p>
+          ))}
+        </section>
+      )}
       {isLoading && <p className="text-slate-500">Calculating your skill gaps…</p>}
       {error && <Notice tone="error">Could not load skill-gap analysis.</Notice>}
       {report && (
