@@ -39,6 +39,17 @@ REFRESH_COOKIE = "skillbridge_refresh"
 CSRF_COOKIE = "skillbridge_csrf"
 
 
+def _send_email_safely(db, user, kind: str, send) -> bool:
+    """Email failure must not lose the account or leak account existence.
+    The delivery attempt is logged for admin monitoring either way."""
+    try:
+        send()
+        return True
+    except Exception:
+        svc.audit(db, user.id, "email.failed", str(user.id), kind=kind)
+        return False
+
+
 def _set_csrf_cookie(response: Response) -> None:
     settings = get_settings()
     response.set_cookie(
@@ -125,7 +136,13 @@ def register(payload: RegisterIn, response: Response, db: Session = Depends(get_
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown college")
         svc.join_institution(db, user, institution, affiliation_status="selected")
     verification = svc.issue_auth_token(db, user, "verify_email", hours=48)
-    get_email_service().send_verification_email(to=user.email, token=verification)
+    db.flush()
+    _send_email_safely(
+        db,
+        user,
+        "verify_email",
+        lambda: get_email_service().send_verification_email(to=user.email, token=verification),
+    )
     svc.audit(db, user.id, "auth.register", str(user.id))
     dev = verification if get_settings().dev_tokens_enabled else None
     return _token_response(response, db, user, dev_token=dev)
@@ -194,7 +211,12 @@ def forgot_password(payload: ForgotPasswordIn, db: Session = Depends(get_db)):
     dev_token = None
     if user and user.is_active:
         raw = svc.issue_auth_token(db, user, "reset_password", hours=2)
-        get_email_service().send_password_reset_email(to=user.email, token=raw)
+        _send_email_safely(
+            db,
+            user,
+            "reset_password",
+            lambda: get_email_service().send_password_reset_email(to=user.email, token=raw),
+        )
         svc.audit(db, user.id, "auth.forgot_password", str(user.id))
         db.commit()
         dev_token = raw if get_settings().dev_tokens_enabled else None
@@ -245,10 +267,19 @@ def resend_verification(user: User = Depends(get_current_user), db: Session = De
     if user.is_email_verified:
         return {"detail": "Your email is already verified"}
     raw = svc.issue_auth_token(db, user, "verify_email", hours=48)
-    get_email_service().send_verification_email(to=user.email, token=raw)
+    sent = _send_email_safely(
+        db,
+        user,
+        "verify_email",
+        lambda: get_email_service().send_verification_email(to=user.email, token=raw),
+    )
     svc.audit(db, user.id, "auth.resend_verification", str(user.id))
     db.commit()
-    body = {"detail": "A new verification link has been sent"}
+    body = {
+        "detail": "A new verification link has been sent"
+        if sent
+        else "We could not send the email right now; please try again shortly"
+    }
     if get_settings().dev_tokens_enabled:
         body["dev_verification_token"] = raw
     return body

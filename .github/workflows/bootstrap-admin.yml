@@ -1,0 +1,56 @@
+name: Bootstrap Platform Admin (one-time)
+
+# Manual only. Creates the FIRST platform admin from GitHub secrets.
+# The script refuses if an admin already exists unless allow_additional
+# is explicitly set true (authorised succession/recovery only).
+# Credentials are read only from secrets and never printed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      allow_additional:
+        description: "Allow creating an additional admin (recovery/succession only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bootstrap-admin
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Run one-time admin bootstrap
+        env:
+          DATABASE_URL: ${{ secrets.NEON_DIRECT_DATABASE_URL }}
+          SEED_ADMIN_EMAIL: ${{ secrets.SEED_ADMIN_EMAIL }}
+          SEED_ADMIN_PASSWORD: ${{ secrets.SEED_ADMIN_PASSWORD }}
+          SEED_ADMIN_NAME: ${{ secrets.SEED_ADMIN_NAME }}
+          SEED_ADMIN_ALLOW_ADDITIONAL: ${{ inputs.allow_additional }}
+          ENVIRONMENT: production
+          JWT_SECRET: bootstrap-only-placeholder-secret-32chars
+          COOKIE_SECURE: "true"
+          FRONTEND_URL: https://skillbridge-ai-flax-zeta.vercel.app
+        run: |
+          case "$DATABASE_URL" in
+            postgresql+psycopg://*) ;;
+            postgresql://*) export DATABASE_URL="postgresql+psycopg://${DATABASE_URL#postgresql://}" ;;
+            *) echo "NEON_DIRECT_DATABASE_URL secret missing or not a PostgreSQL URL"; exit 1 ;;
+          esac
+          if [ -z "$SEED_ADMIN_EMAIL" ] || [ -z "$SEED_ADMIN_PASSWORD" ]; then
+            echo "SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD secrets are not set"; exit 1
+          fi
+          python -m scripts.seed_admin

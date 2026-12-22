@@ -44,6 +44,10 @@ class InstitutionRequest(Base, TimestampMixin):
     institution_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("institutions.id", ondelete="SET NULL")
     )
+    # Normalised name|city|state|country key for duplicate detection.
+    normalized_key: Mapped[str] = mapped_column(String(500), default="", index=True, nullable=False)
+    decision_reason: Mapped[str | None] = mapped_column(Text)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Connection(Base, TimestampMixin):
@@ -85,6 +89,8 @@ class Report(Base, TimestampMixin):
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="open", index=True, nullable=False)
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    resolution_note: Mapped[str | None] = mapped_column(Text)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Notification(Base, TimestampMixin):
@@ -369,3 +375,29 @@ class ActivityEntry(Base, TimestampMixin):
     note: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     activity_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class Announcement(Base, TimestampMixin):
+    """Platform announcement published by a platform admin."""
+
+    __tablename__ = "announcements"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    author_id: Mapped[uuid.UUID] = _fk("users")
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    audience: Mapped[str] = mapped_column(String(20), default="all", index=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+
+
+class EmailDelivery(Base, TimestampMixin):
+    """Delivery attempt log (never stores tokens, links or credentials)."""
+
+    __tablename__ = "email_deliveries"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    recipient: Mapped[str] = mapped_column(String(320), index=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(60), index=True, nullable=False)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), index=True, nullable=False)  # sent|failed|console
+    error_type: Mapped[str | None] = mapped_column(String(120))

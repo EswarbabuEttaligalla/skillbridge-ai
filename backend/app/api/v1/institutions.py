@@ -2,6 +2,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -300,6 +301,7 @@ def create_staff(
     staff = svc.create_user(
         db, email=payload.email, password=payload.password, full_name=payload.full_name, role=payload.role
     )
+    staff.is_email_verified = True
     svc.join_institution(db, staff, institution, payload.department_id)
     svc.audit(
         db, user.id, "staff.create", str(staff.id), role=payload.role.value, institution=str(institution.id)
@@ -307,6 +309,59 @@ def create_staff(
     db.commit()
     db.refresh(staff)
     return staff
+
+
+class StaffAssignIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    role: Role
+    department_id: uuid.UUID | None = None
+
+
+@router.post("/institutions/{institution_id}/staff/assign", response_model=UserOut)
+def assign_existing_staff(
+    institution_id: uuid.UUID,
+    payload: StaffAssignIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Assign an EXISTING account as college admin / placement officer.
+    Only platform admins and the institution's college admins may do this;
+    a college admin cannot create another college admin (platform decides)."""
+    institution = _get_institution(db, institution_id)
+    if not svc.can_manage_institution(db, user, institution.id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You cannot manage this institution")
+    if payload.role not in (Role.placement_officer, Role.college_admin):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Staff role must be placement_officer or college_admin"
+        )
+    if payload.role == Role.college_admin and user.role != Role.platform_admin:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Only a platform administrator can assign a college administrator",
+        )
+    target = svc.get_user_by_email(db, payload.email.strip().lower())
+    if not target:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No account with that email")
+    if target.role == Role.platform_admin:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Platform administrators cannot be reassigned"
+        )
+    if institution.id in svc.institution_ids_of(db, target.id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "User already belongs to this institution")
+    target.role = payload.role
+    target.is_active = True
+    svc.join_institution(db, target, institution, payload.department_id)
+    svc.audit(
+        db,
+        user.id,
+        "staff.assign",
+        str(target.id),
+        role=payload.role.value,
+        institution=str(institution.id),
+    )
+    db.commit()
+    db.refresh(target)
+    return target
 
 
 @router.delete("/institutions/{institution_id}/staff/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -370,6 +425,7 @@ def admin_create_user(
     user = svc.create_user(
         db, email=payload.email, password=payload.password, full_name=payload.full_name, role=payload.role
     )
+    user.is_email_verified = True
     if payload.institution_id:
         institution = _get_institution(db, payload.institution_id)
         svc.join_institution(db, user, institution, payload.department_id)

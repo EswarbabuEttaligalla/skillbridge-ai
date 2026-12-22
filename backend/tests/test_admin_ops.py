@@ -1,0 +1,284 @@
+"""Platform admin operations: college approval, suspension, reports,
+announcements, role matrix, bootstrap safety."""
+
+import pytest
+
+from app.db.session import SessionLocal
+from app.models.entities import Role
+from app.services import core as svc
+from tests.conftest import auth_headers, register_student
+
+
+def _staff_headers(client, admin_headers, email, role):
+    res = client.post(
+        "/api/v1/admin/users",
+        headers=admin_headers,
+        json={
+            "email": email,
+            "password": "GranitePeak88!",
+            "full_name": "Staff User",
+            "role": role,
+        },
+    )
+    assert res.status_code == 201, res.text
+    login = client.post("/api/v1/auth/login", json={"email": email, "password": "GranitePeak88!"})
+    assert login.status_code == 200, login.text
+    return auth_headers(login.json())
+
+
+def test_college_request_full_workflow(client, admin_headers):
+    student = register_student(client, email="req1@example.com")
+    h = auth_headers(student)
+    res = client.post(
+        "/api/v1/college-requests",
+        headers=h,
+        json={
+            "name": "Delta Institute",
+            "city": "Surat",
+            "state": "Gujarat",
+            "website_url": "https://delta.example.edu",
+        },
+    )
+    assert res.status_code == 201, res.text
+    rid = res.json()["id"]
+    # Duplicate pending request blocked (normalised).
+    dupe = client.post(
+        "/api/v1/college-requests",
+        headers=h,
+        json={"name": "Delta  Institute!", "city": "surat", "state": "Gujarat"},
+    )
+    assert dupe.status_code == 409
+    # Invalid website rejected.
+    bad = client.post(
+        "/api/v1/college-requests",
+        headers=h,
+        json={"name": "Epsilon College", "website_url": "javascript:alert(1)"},
+    )
+    assert bad.status_code == 422
+    # Submission notification exists.
+    notes = client.get("/api/v1/notifications", headers=h).json()["items"]
+    assert any(n["kind"] == "college_request_submitted" for n in notes)
+    # Admin queue with filter/search/pagination + requester info.
+    queue = client.get("/api/v1/admin/college-requests?status=pending&q=delta", headers=admin_headers).json()
+    assert queue["total"] == 1
+    assert queue["items"][0]["requested_by_email"] == "req1@example.com"
+    # Reject without reason -> 422; with reason -> rejected + notified.
+    assert (
+        client.post(
+            f"/api/v1/admin/college-requests/{rid}/decide",
+            headers=admin_headers,
+            json={"approve": False},
+        ).status_code
+        == 422
+    )
+    res = client.post(
+        f"/api/v1/admin/college-requests/{rid}/decide",
+        headers=admin_headers,
+        json={"approve": False, "reason": "Website does not match the college"},
+    )
+    assert res.json()["status"] == "rejected"
+    assert res.json()["decision_reason"] == "Website does not match the college"
+    assert res.json()["reviewed_at"]
+    mine = client.get("/api/v1/college-requests/mine", headers=h).json()
+    assert mine[0]["decision_reason"] == "Website does not match the college"
+    notes = client.get("/api/v1/notifications", headers=h).json()["items"]
+    assert any(n["kind"] == "college_request_rejected" and "Website" in n["body"] for n in notes)
+    # Already reviewed -> 409.
+    assert (
+        client.post(
+            f"/api/v1/admin/college-requests/{rid}/decide",
+            headers=admin_headers,
+            json={"approve": True},
+        ).status_code
+        == 409
+    )
+
+
+def test_college_approval_duplicate_links_existing(client, admin_headers):
+    # Existing college created directly.
+    res = client.post(
+        "/api/v1/institutions",
+        headers=admin_headers,
+        json={"name": "Zeta College", "code": "ZETA", "city": "Indore", "state": "MP"},
+    )
+    assert res.status_code == 201, res.text
+    student = register_student(client, email="req2@example.com")
+    h = auth_headers(student)
+    # Same name+city is already in directory -> 409 at submission.
+    assert (
+        client.post(
+            "/api/v1/college-requests",
+            headers=h,
+            json={"name": "Zeta College", "city": "Indore", "state": "MP"},
+        ).status_code
+        == 409
+    )
+    # Different city, same name: allowed (not incorrectly merged).
+    res = client.post(
+        "/api/v1/college-requests",
+        headers=h,
+        json={"name": "Zeta College", "city": "Bhopal", "state": "MP"},
+    )
+    assert res.status_code == 201, res.text
+    rid = res.json()["id"]
+    res = client.post(
+        f"/api/v1/admin/college-requests/{rid}/decide",
+        headers=admin_headers,
+        json={"approve": True},
+    )
+    assert res.json()["status"] == "approved"
+    found = client.get("/api/v1/colleges", params={"q": "zeta"}).json()
+    assert len(found) == 2  # two distinct institutions, not merged
+
+
+def test_role_matrix_admin_endpoints(client, admin_headers):
+    student = register_student(client, email="matrix-s@example.com")
+    hs = auth_headers(student)
+    officer = _staff_headers(client, admin_headers, "officer@example.com", "placement_officer")
+    college_admin = _staff_headers(client, admin_headers, "cadmin@example.com", "college_admin")
+    for headers in (hs, officer, college_admin):
+        assert client.get("/api/v1/admin/college-requests", headers=headers).status_code == 403
+        assert client.get("/api/v1/admin/reports", headers=headers).status_code == 403
+        assert client.get("/api/v1/admin/overview", headers=headers).status_code == 403
+        assert client.get("/api/v1/admin/system", headers=headers).status_code == 403
+        assert (
+            client.post(
+                "/api/v1/admin/announcements",
+                headers=headers,
+                json={"title": "Hi there", "body": "Nope"},
+            ).status_code
+            == 403
+        )
+    assert client.get("/api/v1/admin/overview", headers=admin_headers).status_code == 200
+    # Self-promotion via profile update is impossible (no role field accepted).
+    res = client.put("/api/v1/students/me/profile", headers=hs, json={"role": "platform_admin"})
+    assert res.status_code in (200, 422)
+    me = client.get("/api/v1/auth/me", headers=hs).json()
+    assert me["role"] == "student"
+
+
+def test_user_suspension_and_reactivation(client, admin_headers):
+    student = register_student(client, email="suspend@example.com", password="GranitePeak88!")
+    h = auth_headers(student)
+    users = client.get("/api/v1/admin/users?search=suspend@example.com", headers=admin_headers).json()
+    uid = users["items"][0]["id"]
+    # Reason required.
+    assert (
+        client.patch(
+            f"/api/v1/admin/users/{uid}/status",
+            headers=admin_headers,
+            json={"is_active": False},
+        ).status_code
+        == 422
+    )
+    res = client.patch(
+        f"/api/v1/admin/users/{uid}/status",
+        headers=admin_headers,
+        json={"is_active": False, "reason": "Abuse reports"},
+    )
+    assert res.json()["is_active"] is False
+    # Existing token and login both blocked.
+    assert client.get("/api/v1/auth/me", headers=h).status_code == 401
+    assert client.post(
+        "/api/v1/auth/login",
+        json={"email": "suspend@example.com", "password": "GranitePeak88!"},
+    ).status_code in (401, 403)
+    res = client.patch(
+        f"/api/v1/admin/users/{uid}/status",
+        headers=admin_headers,
+        json={"is_active": True},
+    )
+    assert res.json()["is_active"] is True
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "suspend@example.com", "password": "GranitePeak88!"},
+        ).status_code
+        == 200
+    )
+
+
+def test_reports_announcements_and_assign_staff(client, admin_headers):
+    a = register_student(client, email="rep-a@example.com", name="Reporter A")
+    b = register_student(client, email="rep-b@example.com", name="Reported B")
+    ha = auth_headers(a)
+    # Report nonexistent target -> 404; valid report; duplicate returns same.
+    assert (
+        client.post(
+            "/api/v1/reports",
+            headers=ha,
+            json={
+                "target_type": "user",
+                "target_id": "00000000-0000-0000-0000-000000000001",
+                "reason": "spam",
+            },
+        ).status_code
+        == 404
+    )
+    target_id = client.get("/api/v1/auth/me", headers=auth_headers(b)).json()["id"]
+    r1 = client.post(
+        "/api/v1/reports",
+        headers=ha,
+        json={"target_type": "user", "target_id": target_id, "reason": "spam messages"},
+    )
+    assert r1.status_code == 201
+    r2 = client.post(
+        "/api/v1/reports",
+        headers=ha,
+        json={"target_type": "user", "target_id": target_id, "reason": "spam again"},
+    )
+    assert r2.json().get("duplicate") is True
+    queue = client.get("/api/v1/admin/reports?status=open", headers=admin_headers).json()
+    assert queue["total"] == 1
+    rid = queue["items"][0]["id"]
+    res = client.post(
+        f"/api/v1/admin/reports/{rid}/decide",
+        headers=admin_headers,
+        json={"status": "actioned", "note": "Warned the user"},
+    )
+    assert res.json()["status"] == "actioned"
+    notes = client.get("/api/v1/notifications", headers=ha).json()["items"]
+    assert any(n["kind"] == "report_resolved" for n in notes)
+    # Announcement reaches students.
+    res = client.post(
+        "/api/v1/admin/announcements",
+        headers=admin_headers,
+        json={"title": "Maintenance Sunday", "body": "Brief downtime", "audience": "students"},
+    )
+    assert res.status_code == 201, res.text
+    anns = client.get("/api/v1/announcements", headers=ha).json()
+    assert any(x["title"] == "Maintenance Sunday" for x in anns)
+    # Assign existing user as placement officer.
+    inst = client.post(
+        "/api/v1/institutions",
+        headers=admin_headers,
+        json={"name": "Assign College", "code": "ASSIGN"},
+    ).json()
+    res = client.post(
+        f"/api/v1/institutions/{inst['id']}/staff/assign",
+        headers=admin_headers,
+        json={"email": "rep-b@example.com", "role": "placement_officer"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["role"] == "placement_officer"
+
+
+def test_bootstrap_refuses_second_admin(client, admin_headers, monkeypatch):
+    import scripts.seed_admin as seed
+
+    monkeypatch.setenv("SEED_ADMIN_EMAIL", "second-admin@example.com")
+    monkeypatch.setenv("SEED_ADMIN_PASSWORD", "GranitePeak88!Long")
+    monkeypatch.delenv("SEED_ADMIN_ALLOW_ADDITIONAL", raising=False)
+    with pytest.raises(SystemExit, match="already exists"):
+        seed.main()
+    # Existing non-admin email never silently promoted.
+    register_student(client, email="plain@example.com")
+    monkeypatch.setenv("SEED_ADMIN_EMAIL", "plain@example.com")
+    monkeypatch.setenv("SEED_ADMIN_ALLOW_ADDITIONAL", "true")
+    with pytest.raises(SystemExit, match="non-admin"):
+        seed.main()
+    db = SessionLocal()
+    try:
+        assert svc.get_user_by_email(db, "plain@example.com").role == Role.student
+    finally:
+        db.close()

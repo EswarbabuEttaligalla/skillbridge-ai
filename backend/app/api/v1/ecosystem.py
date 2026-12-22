@@ -7,6 +7,7 @@ skills are never auto-verified; blocks hide users from each other.
 
 import re
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.permissions import auth_rate_limit, get_current_user, require_roles
 from app.db.session import get_db
 from app.models.ecosystem import (
+    Announcement,
     Block,
     Connection,
     Follow,
@@ -38,10 +40,23 @@ router = APIRouter(tags=["ecosystem"])
 student_only = require_roles(Role.student)
 
 
+CRITICAL_KINDS = {
+    "college_request_submitted",
+    "college_request_approved",
+    "college_request_rejected",
+    "college_verified",
+    "college_verification_rejected",
+    "report_resolved",
+    "announcement",
+    "account_suspended",
+}
+
+
 def notify(db: Session, user_id: uuid.UUID, kind: str, title: str, body: str = "", link=None):
-    pref = db.scalar(select(NotificationPreference).where(NotificationPreference.user_id == user_id))
-    if pref and kind in (pref.muted_kinds or []):
-        return
+    if kind not in CRITICAL_KINDS:
+        pref = db.scalar(select(NotificationPreference).where(NotificationPreference.user_id == user_id))
+        if pref and kind in (pref.muted_kinds or []):
+            return
     db.add(Notification(user_id=user_id, kind=kind, title=title, body=body, link=link))
 
 
@@ -190,6 +205,22 @@ def request_verification(user: User = Depends(student_only), db: Session = Depen
     if m.affiliation_status == "verified":
         return svc.profile_payload(db, user)
     m.affiliation_status = "pending"
+    staff_ids = db.scalars(
+        select(InstitutionMembership.user_id).where(
+            InstitutionMembership.institution_id == m.institution_id,
+            InstitutionMembership.role_in_institution.in_([Role.college_admin, Role.placement_officer]),
+        )
+    ).all()
+    admin_ids = db.scalars(select(User.id).where(User.role == Role.platform_admin)).all()
+    for sid in set(staff_ids) | set(admin_ids):
+        notify(
+            db,
+            sid,
+            "affiliation_review",
+            "Affiliation verification requested",
+            f"{user.full_name} requested affiliation verification.",
+            "/admin",
+        )
     svc.audit(db, user.id, "college.verification_request", str(m.institution_id))
     db.commit()
     return svc.profile_payload(db, user)
@@ -225,6 +256,7 @@ def affiliation_queue(
 
 class AffiliationDecisionIn(BaseModel):
     approve: bool
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 @router.post("/colleges/{college_id}/affiliation-requests/{membership_id}/decide")
@@ -246,6 +278,14 @@ def decide_affiliation(
     m = db.get(InstitutionMembership, membership_id)
     if not m or m.institution_id != college_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Affiliation request not found")
+    if m.role_in_institution != Role.student:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Only student affiliations are reviewed here"
+        )
+    if m.affiliation_status == "verified" and not payload.approve:
+        raise HTTPException(status.HTTP_409_CONFLICT, "A verified affiliation cannot be downgraded here")
+    if not payload.approve and not (payload.reason or "").strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "A reason is required when rejecting")
     if payload.approve:
         m.affiliation_status = "verified"
         notify(
@@ -263,10 +303,17 @@ def decide_affiliation(
             m.user_id,
             "college_verification_rejected",
             "College verification not approved",
-            "Your college could not verify your affiliation yet.",
+            (payload.reason or "Your college could not verify your affiliation yet.").strip(),
             "/colleges",
         )
-    svc.audit(db, user.id, "college.affiliation_decide", str(m.id), approve=payload.approve)
+    svc.audit(
+        db,
+        user.id,
+        "college.affiliation_decide",
+        str(m.id),
+        approve=payload.approve,
+        reason=(payload.reason or "")[:200],
+    )
     db.commit()
     return {"membership_id": m.id, "affiliation_status": m.affiliation_status}
 
@@ -281,7 +328,29 @@ class CollegeRequestIn(BaseModel):
     website_url: str | None = Field(default=None, max_length=500)
 
 
-def _request_out(r: InstitutionRequest) -> dict:
+def _normalize(value: str | None) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (value or "").lower()).strip()
+
+
+def _college_key(name, city=None, state=None, country=None) -> str:
+    return "|".join(_normalize(v) for v in (name, city, state, country))
+
+
+def _valid_website(url: str | None) -> str | None:
+    if not url:
+        return None
+    cleaned = url.strip()
+    if not re.match(r"^https?://[^\s/$.?#].[^\s]*$", cleaned, re.IGNORECASE):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "College website must be a valid http(s) URL",
+        )
+    return cleaned
+
+
+def _request_out(r: InstitutionRequest, db: Session | None = None) -> dict:
+    requester = db.get(User, r.requested_by) if db else None
+    reviewer = db.get(User, r.reviewed_by) if db and r.reviewed_by else None
     return {
         "id": r.id,
         "name": r.name,
@@ -293,8 +362,33 @@ def _request_out(r: InstitutionRequest) -> dict:
         "website_url": r.website_url,
         "status": r.status,
         "institution_id": r.institution_id,
+        "decision_reason": r.decision_reason,
+        "reviewed_at": r.reviewed_at,
+        "reviewed_by_name": reviewer.full_name if reviewer else None,
+        "requested_by_name": requester.full_name if requester else None,
+        "requested_by_email": requester.email if requester else None,
         "created_at": r.created_at,
     }
+
+
+def _duplicate_institution(db: Session, name, city, state, country, website_url=None):
+    """Exact normalised name+location match, or same website host.
+    Similar names alone never merge different institutions."""
+    key = _college_key(name, city, state, country)
+    name_key = _normalize(name)
+    for inst in db.scalars(select(Institution)):
+        if _college_key(inst.name, inst.city, inst.state, inst.country) == key:
+            return inst
+        if _normalize(inst.name) == name_key and _normalize(inst.city) == _normalize(city) and city:
+            return inst
+        if website_url and inst.website_url:
+
+            def host(u):
+                return re.sub(r"^https?://(www\.)?", "", u.lower()).split("/")[0]
+
+            if host(website_url) == host(inst.website_url):
+                return inst
+    return None
 
 
 @router.post("/college-requests", status_code=status.HTTP_201_CREATED)
@@ -303,21 +397,54 @@ def request_college(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    existing = db.scalar(
-        select(Institution).where(
-            func.lower(Institution.name) == payload.name.strip().lower(),
-            Institution.directory_status == "approved",
-        )
-    )
-    if existing:
+    website = _valid_website(payload.website_url)
+    existing = _duplicate_institution(db, payload.name, payload.city, payload.state, payload.country, website)
+    if existing and existing.directory_status == "approved" and existing.is_active:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "This college is already in the directory; search for it"
         )
-    r = InstitutionRequest(requested_by=user.id, **payload.model_dump())
+    key = _college_key(payload.name, payload.city, payload.state, payload.country)
+    pending = db.scalar(
+        select(InstitutionRequest).where(
+            InstitutionRequest.normalized_key == key,
+            InstitutionRequest.status == "pending",
+        )
+    )
+    if pending:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A request for this college is already pending review by the "
+            "SkillBridge AI Platform Administration team",
+        )
+    data = payload.model_dump()
+    data["website_url"] = website
+    data["name"] = payload.name.strip()
+    r = InstitutionRequest(requested_by=user.id, normalized_key=key, **data)
     db.add(r)
+    db.flush()
+    notify(
+        db,
+        user.id,
+        "college_request_submitted",
+        "College request received",
+        f"Your request for {r.name} is pending review by the SkillBridge AI "
+        "Platform Administration team. Submitting a request does not verify "
+        "your college affiliation.",
+        "/colleges",
+    )
+    for admin_id in db.scalars(select(User.id).where(User.role == Role.platform_admin)):
+        notify(
+            db,
+            admin_id,
+            "college_request_review",
+            "New college request to review",
+            f"{user.full_name} requested {r.name}.",
+            "/admin",
+        )
+    svc.audit(db, user.id, "college.request_create", str(r.id), name=r.name)
     db.commit()
     db.refresh(r)
-    return _request_out(r)
+    return _request_out(r, db)
 
 
 @router.get("/college-requests/mine")
@@ -327,19 +454,40 @@ def my_college_requests(user: User = Depends(get_current_user), db: Session = De
         .where(InstitutionRequest.requested_by == user.id)
         .order_by(InstitutionRequest.created_at.desc())
     )
-    return [_request_out(r) for r in rows]
+    return [_request_out(r, db) for r in rows]
 
 
 @router.get("/admin/college-requests")
 def admin_college_requests(
-    admin: User = Depends(require_roles(Role.platform_admin)), db: Session = Depends(get_db)
+    status_filter: str | None = Query(default=None, alias="status", max_length=20),
+    q: str = Query(default="", max_length=120),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    admin: User = Depends(require_roles(Role.platform_admin)),
+    db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(InstitutionRequest).order_by(InstitutionRequest.created_at.desc()).limit(100))
-    return [_request_out(r) for r in rows]
+    stmt = select(InstitutionRequest)
+    if status_filter:
+        if status_filter not in ("pending", "approved", "rejected"):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown status filter")
+        stmt = stmt.where(InstitutionRequest.status == status_filter)
+    if q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                InstitutionRequest.name.ilike(like),
+                InstitutionRequest.city.ilike(like),
+                InstitutionRequest.university.ilike(like),
+            )
+        )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(InstitutionRequest.created_at.desc()).limit(limit).offset(offset)).all()
+    return {"total": total, "items": [_request_out(r, db) for r in rows]}
 
 
 class CollegeRequestDecisionIn(BaseModel):
     approve: bool
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 @router.post("/admin/college-requests/{request_id}/decide")
@@ -354,27 +502,41 @@ def decide_college_request(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "College request not found")
     if r.status != "pending":
         raise HTTPException(status.HTTP_409_CONFLICT, "This request was already reviewed")
-    r.reviewed_by = admin.id
-    if payload.approve:
-        base = re.sub(r"[^A-Z0-9]+", "-", r.name.upper()).strip("-")[:30] or "COLLEGE"
-        code, n = base, 1
-        while db.scalar(select(Institution).where(Institution.code == code)):
-            n += 1
-            code = f"{base}-{n}"
-        inst = Institution(
-            name=r.name,
-            code=code,
-            join_code=svc.generate_join_code(db),
-            university=r.university,
-            city=r.city,
-            state=r.state,
-            country=r.country,
-            institution_type=r.institution_type,
-            website_url=r.website_url,
-            directory_status="approved",
+    if not payload.approve and not (payload.reason or "").strip():
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "A rejection reason is required so the student knows what to correct",
         )
-        db.add(inst)
-        db.flush()
+    r.reviewed_by = admin.id
+    r.reviewed_at = datetime.now(UTC)
+    r.decision_reason = (payload.reason or "").strip() or None
+    requester = db.get(User, r.requested_by)
+    if payload.approve:
+        # Re-check duplicates at approval time; link instead of duplicating.
+        inst = _duplicate_institution(db, r.name, r.city, r.state, r.country, r.website_url)
+        if inst is None:
+            base = re.sub(r"[^A-Z0-9]+", "-", r.name.upper()).strip("-")[:30] or "COLLEGE"
+            code, n = base, 1
+            while db.scalar(select(Institution).where(Institution.code == code)):
+                n += 1
+                code = f"{base}-{n}"
+            inst = Institution(
+                name=r.name,
+                code=code,
+                join_code=svc.generate_join_code(db),
+                university=r.university,
+                city=r.city,
+                state=r.state,
+                country=r.country,
+                institution_type=r.institution_type,
+                website_url=r.website_url,
+                directory_status="approved",
+            )
+            db.add(inst)
+            db.flush()
+        else:
+            inst.directory_status = "approved"
+            inst.is_active = True
         r.institution_id = inst.id
         r.status = "approved"
         notify(
@@ -382,7 +544,8 @@ def decide_college_request(
             r.requested_by,
             "college_request_approved",
             "College added to the directory",
-            f"{r.name} is now searchable. Select it to link your affiliation.",
+            f"{r.name} is now searchable. Select it to link your affiliation; "
+            "affiliation is verified separately by your college.",
             "/colleges",
         )
     else:
@@ -392,12 +555,39 @@ def decide_college_request(
             r.requested_by,
             "college_request_rejected",
             "College request not approved",
-            f"The request for {r.name} was not approved.",
+            f"The request for {r.name} was not approved. Reason: {r.decision_reason}",
             "/colleges",
         )
-    svc.audit(db, admin.id, "college.request_decide", str(r.id), approve=payload.approve)
+    svc.audit(
+        db,
+        admin.id,
+        "college.request_decide",
+        str(r.id),
+        approve=payload.approve,
+        reason=(r.decision_reason or "")[:200],
+    )
     db.commit()
-    return _request_out(r)
+    # Email is a secondary channel: failure never removes the in-app notice.
+    if requester:
+        try:
+            from app.services.email import get_email_service
+
+            outcome = "approved" if payload.approve else "not approved"
+            detail = (
+                f"{r.name} is now in the SkillBridge AI college directory."
+                if payload.approve
+                else f"Reason: {r.decision_reason}"
+            )
+            get_email_service().send_notification_email(
+                to=requester.email,
+                subject=f"College request {outcome}: {r.name}",
+                body=f"Your college request for {r.name} was {outcome}.\n\n{detail}",
+                kind="college_request_decision",
+            )
+        except Exception:
+            pass  # recorded in email_deliveries for admin monitoring
+    db.refresh(r)
+    return _request_out(r, db)
 
 
 # ------------------------------------------------------- public profiles
@@ -772,31 +962,76 @@ class ReportIn(BaseModel):
 
 @router.post("/reports", status_code=status.HTTP_201_CREATED)
 def report(payload: ReportIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.models.ecosystem import CollabProject, Community, CommunityPost, Event, PostComment
+
+    targets = {
+        "user": User,
+        "post": CommunityPost,
+        "comment": PostComment,
+        "project": CollabProject,
+        "event": Event,
+        "community": Community,
+    }
+    model = targets.get(payload.target_type)
+    if model is not None and not db.get(model, payload.target_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Reported content not found")
+    dupe = db.scalar(
+        select(Report).where(
+            Report.reporter_id == user.id,
+            Report.target_type == payload.target_type,
+            Report.target_id == payload.target_id,
+            Report.status == "open",
+        )
+    )
+    if dupe:
+        return {"id": dupe.id, "status": dupe.status, "duplicate": True}
     r = Report(reporter_id=user.id, **payload.model_dump())
     db.add(r)
+    db.flush()
+    for admin_id in db.scalars(select(User.id).where(User.role == Role.platform_admin)):
+        notify(db, admin_id, "report_review", "New abuse report", payload.reason[:200], "/admin")
+    svc.audit(db, user.id, "report.create", str(r.id), target_type=payload.target_type)
     db.commit()
     return {"id": r.id, "status": r.status}
 
 
 @router.get("/admin/reports")
-def admin_reports(admin: User = Depends(require_roles(Role.platform_admin)), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Report).order_by(Report.created_at.desc()).limit(100))
-    return [
-        {
-            "id": r.id,
-            "reporter_id": r.reporter_id,
-            "target_type": r.target_type,
-            "target_id": r.target_id,
-            "reason": r.reason,
-            "status": r.status,
-            "created_at": r.created_at,
-        }
-        for r in rows
-    ]
+def admin_reports(
+    status_filter: str | None = Query(default=None, alias="status", max_length=20),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    admin: User = Depends(require_roles(Role.platform_admin)),
+    db: Session = Depends(get_db),
+):
+    stmt = select(Report)
+    if status_filter:
+        stmt = stmt.where(Report.status == status_filter)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(Report.created_at.desc()).limit(limit).offset(offset)).all()
+    items = []
+    for r in rows:
+        reporter = db.get(User, r.reporter_id)
+        items.append(
+            {
+                "id": r.id,
+                "reporter_id": r.reporter_id,
+                "reporter_name": reporter.full_name if reporter else None,
+                "reporter_email": reporter.email if reporter else None,
+                "target_type": r.target_type,
+                "target_id": r.target_id,
+                "reason": r.reason,
+                "status": r.status,
+                "resolution_note": r.resolution_note,
+                "reviewed_at": r.reviewed_at,
+                "created_at": r.created_at,
+            }
+        )
+    return {"total": total, "items": items}
 
 
 class ReportDecisionIn(BaseModel):
     status: str = Field(pattern="^(reviewed|dismissed|actioned)$")
+    note: str | None = Field(default=None, max_length=1000)
 
 
 @router.post("/admin/reports/{report_id}/decide")
@@ -809,10 +1044,92 @@ def decide_report(
     r = db.get(Report, report_id)
     if not r:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Report not found")
+    if r.status != "open":
+        raise HTTPException(status.HTTP_409_CONFLICT, "This report was already resolved")
     r.status = payload.status
     r.reviewed_by = admin.id
+    r.reviewed_at = datetime.now(UTC)
+    r.resolution_note = (payload.note or "").strip() or None
+    notify(
+        db,
+        r.reporter_id,
+        "report_resolved",
+        "Your report was reviewed",
+        f"Outcome: {payload.status}." + (f" Note: {r.resolution_note}" if r.resolution_note else ""),
+        "/notifications",
+    )
+    svc.audit(db, admin.id, "report.decide", str(r.id), status=payload.status)
     db.commit()
-    return {"id": r.id, "status": r.status}
+    return {"id": r.id, "status": r.status, "resolution_note": r.resolution_note}
+
+
+# ------------------------------------------------------------ announcements
+class AnnouncementIn(BaseModel):
+    title: str = Field(min_length=3, max_length=240)
+    body: str = Field(min_length=3, max_length=5000)
+    audience: str = Field(default="all", pattern="^(all|students|staff)$")
+
+
+def _announcement_out(a: Announcement) -> dict:
+    return {
+        "id": a.id,
+        "title": a.title,
+        "body": a.body,
+        "audience": a.audience,
+        "is_active": a.is_active,
+        "created_at": a.created_at,
+    }
+
+
+@router.get("/announcements")
+def list_announcements(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    audiences = ["all", "students" if user.role == Role.student else "staff"]
+    rows = db.scalars(
+        select(Announcement)
+        .where(Announcement.is_active.is_(True), Announcement.audience.in_(audiences))
+        .order_by(Announcement.created_at.desc())
+        .limit(50)
+    )
+    return [_announcement_out(a) for a in rows]
+
+
+@router.post("/admin/announcements", status_code=status.HTTP_201_CREATED)
+def create_announcement(
+    payload: AnnouncementIn,
+    admin: User = Depends(require_roles(Role.platform_admin)),
+    db: Session = Depends(get_db),
+):
+    a = Announcement(author_id=admin.id, **payload.model_dump())
+    db.add(a)
+    db.flush()
+    stmt = select(User.id).where(User.is_active.is_(True))
+    if payload.audience == "students":
+        stmt = stmt.where(User.role == Role.student)
+    elif payload.audience == "staff":
+        stmt = stmt.where(User.role != Role.student)
+    recipients = db.scalars(stmt.limit(5000)).all()
+    for uid in recipients:
+        if uid != admin.id:
+            notify(db, uid, "announcement", payload.title, payload.body[:500], "/notifications")
+    svc.audit(db, admin.id, "announcement.create", str(a.id), audience=payload.audience)
+    db.commit()
+    db.refresh(a)
+    return {**_announcement_out(a), "notified": len(recipients)}
+
+
+@router.delete("/admin/announcements/{announcement_id}")
+def deactivate_announcement(
+    announcement_id: uuid.UUID,
+    admin: User = Depends(require_roles(Role.platform_admin)),
+    db: Session = Depends(get_db),
+):
+    a = db.get(Announcement, announcement_id)
+    if not a:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Announcement not found")
+    a.is_active = False
+    svc.audit(db, admin.id, "announcement.deactivate", str(a.id))
+    db.commit()
+    return {"id": a.id, "is_active": False}
 
 
 # ------------------------------------------------------------ notifications
@@ -898,7 +1215,7 @@ def put_prefs(
 
 
 # --------------------------------------------------- collaboration projects
-from datetime import UTC, datetime, timedelta  # noqa: E402
+from datetime import timedelta  # noqa: E402
 
 from app.models.ecosystem import (  # noqa: E402
     CollabProject,
@@ -2142,6 +2459,7 @@ def verify_event(
     if not e:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
     e.verification_status = "official"
+    svc.audit(db, admin.id, "event.verify", str(e.id))
     notify(
         db,
         e.organizer_id,
@@ -2152,6 +2470,46 @@ def verify_event(
     )
     db.commit()
     return event_out(db, admin, e)
+
+
+@router.get("/admin/events")
+def admin_events(
+    verification_status: str | None = Query(default=None, max_length=20),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    admin: User = Depends(require_roles(Role.platform_admin)),
+    db: Session = Depends(get_db),
+):
+    stmt = select(Event)
+    if verification_status:
+        stmt = stmt.where(Event.verification_status == verification_status)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(Event.starts_at.desc()).limit(limit).offset(offset)).all()
+    return {"total": total, "items": [event_out(db, admin, e) for e in rows]}
+
+
+@router.delete("/admin/events/{event_id}")
+def admin_remove_event(
+    event_id: uuid.UUID,
+    admin: User = Depends(require_roles(Role.platform_admin)),
+    db: Session = Depends(get_db),
+):
+    e = db.get(Event, event_id)
+    if not e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
+    organizer_id, title = e.organizer_id, e.title
+    db.delete(e)
+    notify(
+        db,
+        organizer_id,
+        "event_removed",
+        "Listing removed by moderation",
+        f"Your listing '{title}' was removed by the platform team.",
+        "/events",
+    )
+    svc.audit(db, admin.id, "event.remove", str(event_id))
+    db.commit()
+    return {"removed": True}
 
 
 @router.post("/events/{event_id}/register")

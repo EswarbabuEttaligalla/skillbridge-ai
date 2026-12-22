@@ -6,17 +6,20 @@ import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import require_roles
 from app.db.session import get_db
+from app.models.ecosystem import EmailDelivery, Event, InstitutionRequest, Report
 from app.models.entities import (
     AuditLog,
     Department,
     Institution,
     InstitutionMembership,
+    RefreshToken,
     Role,
     StudentProfile,
     User,
@@ -312,6 +315,20 @@ def admin_overview(admin: User = Depends(require_roles(Role.platform_admin)), db
         "interviews_completed": count(Interview, Interview.status == "completed"),
         "active_roadmaps": count(Roadmap, Roadmap.status == "active"),
         "skill_evidence_records": count(StudentSkill),
+        "platform_admins": count(User, User.role == Role.platform_admin),
+        "pending_college_requests": count(InstitutionRequest, InstitutionRequest.status == "pending"),
+        "pending_affiliations": count(
+            InstitutionMembership, InstitutionMembership.affiliation_status == "pending"
+        ),
+        "open_reports": count(Report, Report.status == "open"),
+        "community_events_unverified": count(Event, Event.verification_status == "community"),
+        "unverified_users": count(User, User.is_email_verified.is_(False)),
+        "inactive_users": count(User, User.is_active.is_(False)),
+        "email_failures_7d": count(
+            EmailDelivery,
+            EmailDelivery.status == "failed",
+            EmailDelivery.created_at >= datetime.now(UTC) - timedelta(days=7),
+        ),
     }
 
 
@@ -355,21 +372,139 @@ def admin_users(
 
 @router.get("/admin/audit-logs")
 def audit_logs(
-    limit: int = 100, admin: User = Depends(require_roles(Role.platform_admin)), db: Session = Depends(get_db)
+    action: str | None = Query(default=None, max_length=80),
+    q: str = Query(default="", max_length=120),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    admin: User = Depends(require_roles(Role.platform_admin)),
+    db: Session = Depends(get_db),
 ):
-    limit = max(1, min(limit, 500))
-    rows = db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit)).all()
-    return [
-        {
-            "id": str(r.id),
-            "actor_id": str(r.actor_id) if r.actor_id else None,
-            "action": r.action,
-            "target": r.target,
-            "metadata": r.metadata_json,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-        }
-        for r in rows
-    ]
+    stmt = select(AuditLog)
+    if action:
+        stmt = stmt.where(AuditLog.action == action)
+    if q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(AuditLog.action.ilike(like) | AuditLog.target.ilike(like))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(AuditLog.created_at.desc()).limit(limit).offset(offset)).all()
+    items = []
+    for r in rows:
+        actor = db.get(User, r.actor_id) if r.actor_id else None
+        items.append(
+            {
+                "id": str(r.id),
+                "actor_id": str(r.actor_id) if r.actor_id else None,
+                "actor_name": actor.full_name if actor else None,
+                "actor_email": actor.email if actor else None,
+                "action": r.action,
+                "target": r.target,
+                "metadata": r.metadata_json,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+        )
+    return {"total": total, "items": items}
+
+
+class UserStatusIn(BaseModel):
+    is_active: bool
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+@router.patch("/admin/users/{user_id}/status")
+def admin_set_user_status(
+    user_id: uuid.UUID,
+    payload: UserStatusIn,
+    admin: User = Depends(require_roles(Role.platform_admin)),
+    db: Session = Depends(get_db),
+):
+    """Suspend/reactivate an account. Suspension blocks login, refresh and
+    existing access tokens (get_current_user checks is_active) and revokes
+    refresh tokens. The last active platform admin cannot be suspended."""
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if not payload.is_active:
+        if target.id == admin.id:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "You cannot suspend your own account")
+        if target.role == Role.platform_admin:
+            active_admins = db.scalar(
+                select(func.count())
+                .select_from(User)
+                .where(User.role == Role.platform_admin, User.is_active.is_(True))
+            )
+            if (active_admins or 0) <= 1:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "Cannot suspend the last active platform administrator",
+                )
+        if not (payload.reason or "").strip():
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "A suspension reason is required")
+    target.is_active = payload.is_active
+    if not payload.is_active:
+        now = datetime.now(UTC)
+        for token in db.scalars(
+            select(RefreshToken).where(RefreshToken.user_id == target.id, RefreshToken.revoked_at.is_(None))
+        ):
+            token.revoked_at = now
+    svc.audit(
+        db,
+        admin.id,
+        "admin.user_suspend" if not payload.is_active else "admin.user_reactivate",
+        str(target.id),
+        reason=(payload.reason or "")[:200],
+    )
+    db.commit()
+    return {"id": str(target.id), "is_active": target.is_active}
+
+
+@router.get("/admin/system")
+def admin_system(admin: User = Depends(require_roles(Role.platform_admin)), db: Session = Depends(get_db)):
+    """Operational health for admins: delivery failures and queue depths.
+    Never returns secrets."""
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    since = datetime.now(UTC) - timedelta(days=7)
+
+    def count(model, *conditions):
+        stmt = select(func.count()).select_from(model)
+        for c in conditions:
+            stmt = stmt.where(c)
+        return db.scalar(stmt) or 0
+
+    recent_failures = db.scalars(
+        select(EmailDelivery)
+        .where(EmailDelivery.status == "failed")
+        .order_by(EmailDelivery.created_at.desc())
+        .limit(20)
+    ).all()
+    return {
+        "email_provider": settings.email_provider,
+        "storage_backend": settings.storage_backend,
+        "rate_limit_backend": settings.rate_limit_backend,
+        "celery_enabled": settings.celery_enabled,
+        "sandbox_mode": settings.sandbox_mode,
+        "email_sent_7d": count(
+            EmailDelivery, EmailDelivery.status == "sent", EmailDelivery.created_at >= since
+        ),
+        "email_failed_7d": count(
+            EmailDelivery, EmailDelivery.status == "failed", EmailDelivery.created_at >= since
+        ),
+        "email_console_7d": count(
+            EmailDelivery, EmailDelivery.status == "console", EmailDelivery.created_at >= since
+        ),
+        "recent_email_failures": [
+            {
+                "recipient": d.recipient,
+                "kind": d.kind,
+                "error_type": d.error_type,
+                "created_at": d.created_at.isoformat() if d.created_at else None,
+            }
+            for d in recent_failures
+        ],
+        "pending_college_requests": count(InstitutionRequest, InstitutionRequest.status == "pending"),
+        "open_reports": count(Report, Report.status == "open"),
+    }
 
 
 @router.get("/admin/configuration")

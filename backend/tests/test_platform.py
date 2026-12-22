@@ -339,4 +339,4 @@ def test_college_analytics_and_admin(client, admin_headers):
     assert admin.json()["institutions"] == 2
     assert client.get("/api/v1/admin/overview", headers=officer_a).status_code == 403
     audit = client.get("/api/v1/admin/audit-logs", headers=admin_headers)
-    assert audit.status_code == 200 and len(audit.json()) > 0
+    assert audit.status_code == 200 and audit.json()["total"] > 0 and len(audit.json()["items"]) > 0
