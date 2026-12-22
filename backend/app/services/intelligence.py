@@ -625,3 +625,213 @@ def adaptive_learning(db: Session, user: User) -> dict:
         ],
         "note": "Recommendations only; verified proficiency and history are never modified.",
     }
+
+
+# --------------------------------------------------------------- Phase 6
+def suggest_tags(title: str, body: str) -> list[str]:
+    from app.services.resume import find_skills
+    from app.services.semantic import SYNONYM_PHRASES
+
+    text = f"{title} {body}"
+    tags = [s["skill"] for s in find_skills(text)]
+    lowered = text.lower()
+    for phrase, skill in SYNONYM_PHRASES.items():
+        if phrase in lowered and skill not in tags:
+            tags.append(skill)
+    return tags[:8]
+
+
+def _similarity(a: str, b: str) -> float:
+    from app.services.semantic import _features
+
+    fa, fb = _features(a), _features(b)
+    if not fa or not fb:
+        return 0.0
+    dot = sum(fa[k] * fb.get(k, 0) for k in fa)
+    na = sum(v * v for v in fa.values()) ** 0.5
+    nb = sum(v * v for v in fb.values()) ** 0.5
+    return dot / (na * nb) if na and nb else 0.0
+
+
+def community_intelligence(db: Session, user: User) -> dict:
+    import datetime
+
+    from app.models.ecosystem import (
+        CollabProject,
+        Community,
+        CommunityMember,
+        CommunityPost,
+        Event,
+        PostComment,
+    )
+    from app.services.catalogue import student_evidence_bulk
+
+    ctx = mentor_context(db, user)
+    posts = db.scalars(
+        select(CommunityPost)
+        .where(CommunityPost.is_removed.is_(False))
+        .order_by(CommunityPost.created_at.desc())
+        .limit(100)
+    ).all()
+    answered = {c.post_id for c in db.scalars(select(PostComment).where(PostComment.is_removed.is_(False)))}
+    unanswered = [p for p in posts if p.id not in answered and p.kind == "question"][:10]
+    # Knowledgeable answerers: public students verified in unanswered tags.
+    wanted = {t for p in unanswered for t in (p.tags or [])}
+    answerers = []
+    if wanted:
+        from app.models.entities import Role
+
+        cands = db.scalars(select(User).where(User.role == Role.student, User.id != user.id).limit(300)).all()
+        profiles = {
+            p.user_id: p
+            for p in db.scalars(
+                select(StudentProfile).where(
+                    StudentProfile.user_id.in_([c.id for c in cands] or [user.id]),
+                    StudentProfile.is_public.is_(True),
+                )
+            )
+        }
+        ev = student_evidence_bulk(db, [c.id for c in cands if c.id in profiles])
+        for cand in cands:
+            if cand.id not in profiles:
+                continue
+            verified = {
+                n for n, e in ev.get(cand.id, {}).items() if e.get("verified_proficiency") is not None
+            }
+            match = sorted(verified & wanted)
+            if match:
+                answerers.append(
+                    {
+                        "user_id": str(cand.id),
+                        "name": profiles[cand.id].display_name or cand.full_name,
+                        "verified_matching_skills": match,
+                        "reason": "Assessment-verified in "
+                        + ", ".join(match)
+                        + ", needed by unanswered questions.",
+                    }
+                )
+        answerers.sort(key=lambda a: -len(a["verified_matching_skills"]))
+    my_communities = {
+        m.community_id for m in db.scalars(select(CommunityMember).where(CommunityMember.user_id == user.id))
+    }
+    interests = (
+        {i.lower() for i in (_profile(db, user.id).learning_interests or [])}
+        if _profile(db, user.id)
+        else set()
+    )
+    gap_skills = {g["skill"].lower() for g in ctx["priority_gaps"]}
+    communities = []
+    for c in db.scalars(select(Community).limit(100)):
+        if c.id in my_communities:
+            continue
+        text = f"{c.name} {c.topic or ''} {c.description or ''}".lower()
+        hits = [i for i in interests | gap_skills if i and i in text]
+        if hits:
+            communities.append(
+                {
+                    "id": str(c.id),
+                    "name": c.name,
+                    "slug": c.slug,
+                    "reason": "Matches your interests/gaps: " + ", ".join(sorted(hits)),
+                }
+            )
+    now = datetime.datetime.now(datetime.UTC)
+    events = []
+    for e in db.scalars(select(Event).order_by(Event.starts_at.asc()).limit(50)):
+        starts = e.starts_at
+        if starts and starts.tzinfo is None:
+            starts = starts.replace(tzinfo=datetime.UTC)
+        if starts and starts >= now:
+            events.append(
+                {
+                    "id": str(e.id),
+                    "title": e.title,
+                    "category": e.category,
+                    "starts_at": starts.isoformat(),
+                    "verification_status": e.verification_status,
+                    "reason": "Upcoming on the platform; official/community label shown.",
+                }
+            )
+    projects = []
+    for p in db.scalars(
+        select(CollabProject)
+        .where(CollabProject.status == "open")
+        .order_by(CollabProject.created_at.desc())
+        .limit(50)
+    ):
+        overlap = [s for s in (p.required_skills or []) if s.lower() in gap_skills]
+        verified = set(ctx["verified_facts"]["verified_skills"])
+        can_help = [s for s in (p.required_skills or []) if s in verified]
+        if overlap or can_help:
+            projects.append(
+                {
+                    "id": str(p.id),
+                    "title": p.title,
+                    "gap_skills": overlap,
+                    "you_can_contribute": can_help,
+                    "reason": "Matches your gaps and/or verified strengths.",
+                }
+            )
+    facts = ctx["verified_facts"]
+    # Transparent preparation indicator: weighted, components disclosed.
+    components = {
+        "verified_coverage": facts["coverage_percent"] or 0,
+        "interview_average": round((facts["latest_interview_score"] or 0) * 10, 1),
+        "roadmap_completion": round(100 * facts["roadmap_tasks_done"] / facts["roadmap_tasks_total"], 1)
+        if facts["roadmap_tasks_total"]
+        else 0,
+    }
+    indicator = round(
+        0.6 * components["verified_coverage"]
+        + 0.2 * components["interview_average"]
+        + 0.2 * components["roadmap_completion"],
+        1,
+    )
+    return {
+        "engine": ENGINE,
+        "unanswered_questions": [
+            {
+                "id": str(p.id),
+                "title": p.title,
+                "tags": p.tags,
+                "suggested_tags": suggest_tags(p.title, p.body),
+            }
+            for p in unanswered
+        ],
+        "knowledgeable_answerers": answerers[:5],
+        "relevant_communities": communities[:5],
+        "upcoming_events": events[:5],
+        "project_opportunities": projects[:5],
+        "placement_preparation_indicator": {
+            "score_percent": indicator,
+            "components": components,
+            "weights": {"verified_coverage": 0.6, "interview_average": 0.2, "roadmap_completion": 0.2},
+            "note": "Preparation indicator only — not a job-selection probability.",
+        },
+    }
+
+
+def duplicate_candidates(db: Session, title: str, body: str, limit: int = 5) -> list[dict]:
+    from app.models.ecosystem import CommunityPost
+
+    posts = db.scalars(
+        select(CommunityPost)
+        .where(CommunityPost.is_removed.is_(False))
+        .order_by(CommunityPost.created_at.desc())
+        .limit(200)
+    ).all()
+    scored = []
+    for p in posts:
+        sim = _similarity(f"{title} {body}", f"{p.title} {p.body}")
+        if sim >= 0.45:
+            scored.append((sim, p))
+    scored.sort(key=lambda x: -x[0])
+    return [
+        {
+            "id": str(p.id),
+            "title": p.title,
+            "similarity": round(sim, 3),
+            "note": "Potentially duplicate — check before posting.",
+        }
+        for sim, p in scored[:limit]
+    ]

@@ -845,6 +845,7 @@ export function CommunitiesPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ['communities', q], queryFn: () => communities.list(q) });
+  const { data: intel } = useQuery({ queryKey: ['community-intelligence'], queryFn: communities.intelligence });
   const act = async (fn: () => Promise<unknown>, done: string) => {
     try { await fn(); setNotice(done); queryClient.invalidateQueries({ queryKey: ['communities'] }); }
     catch (e) { setNotice(e instanceof Error ? e.message : 'Action failed'); }
@@ -866,6 +867,21 @@ export function CommunitiesPage() {
           <button type="button" className="btn-primary" disabled={form.name.trim().length < 3}
             onClick={() => act(async () => { await communities.create(form); setShowForm(false); }, 'Community created. You are its admin.')}>
             Create</button>
+        </section>
+      )}
+      {intel && (
+        <section className="card space-y-2" aria-label="Community intelligence">
+          <h2 className="font-semibold">For you</h2>
+          <p className="text-xs text-slate-500">Engine: local-deterministic-nlp · placement preparation indicator {intel.placement_preparation_indicator?.score_percent}% (not a job probability)</p>
+          {(intel.unanswered_questions ?? []).slice(0, 3).map((post: any) => (
+            <p key={post.id} className="text-sm">Unanswered: {post.title} {(post.suggested_tags ?? []).length ? `· tags: ${post.suggested_tags.join(', ')}` : ''}</p>
+          ))}
+          {(intel.relevant_communities ?? []).map((c: any) => (
+            <p key={c.id} className="text-sm">Community: <strong>{c.name}</strong> — {c.reason}</p>
+          ))}
+          {(intel.upcoming_events ?? []).slice(0, 3).map((e: any) => (
+            <p key={e.id} className="text-sm">Event: {e.title} ({e.verification_status})</p>
+          ))}
         </section>
       )}
       <input className="input max-w-xl" placeholder="Search communities" aria-label="Search communities"

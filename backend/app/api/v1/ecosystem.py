@@ -1772,6 +1772,31 @@ def community_out(db: Session, viewer: User, c: Community) -> dict:
     }
 
 
+class TagSuggestIn(BaseModel):
+    title: str = Field(min_length=3, max_length=300)
+    body: str = Field(default="", max_length=5000)
+
+
+@router.post("/communities/suggest-tags")
+def suggest_post_tags(
+    payload: TagSuggestIn, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    from app.services.intelligence import duplicate_candidates, suggest_tags
+
+    return {
+        "engine": "local-deterministic-nlp",
+        "suggested_tags": suggest_tags(payload.title, payload.body),
+        "possible_duplicates": duplicate_candidates(db, payload.title, payload.body),
+    }
+
+
+@router.get("/community-intelligence")
+def get_community_intelligence(user: User = Depends(student_only), db: Session = Depends(get_db)):
+    from app.services.intelligence import community_intelligence
+
+    return community_intelligence(db, user)
+
+
 @router.get("/communities")
 def list_communities(
     q: str = Query(default="", max_length=120),

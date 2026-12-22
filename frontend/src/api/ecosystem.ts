@@ -138,6 +138,11 @@ export interface CommunityPost {
 
 export const communities = {
   list: (q = '') => api<Community[]>(`/communities${qs({ q })}`),
+  intelligence: () => api<Record<string, any>>('/community-intelligence'),
+  suggestTags: (title: string, body: string) =>
+    api<Record<string, any>>('/communities/suggest-tags', {
+      method: 'POST', body: JSON.stringify({ title, body }),
+    }),
   get: (id: string) => api<Community>(`/communities/${id}`),
   create: (body: Record<string, unknown>) =>
     api<Community>('/communities', { method: 'POST', body: JSON.stringify(body) }),
