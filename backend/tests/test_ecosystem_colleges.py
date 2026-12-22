@@ -159,3 +159,60 @@ def test_connections_follow_block_report_notifications(client):
     assert client.get(f"/api/v1/students/{bid}/public-profile", headers=ha).status_code == 404
     client.delete(f"/api/v1/blocks/{bid}", headers=ha)
     assert client.get(f"/api/v1/students/{bid}/public-profile", headers=ha).status_code == 200
+
+
+def test_collab_project_marketplace_flow(client):
+    a = register_student(client, email="proj-a@example.com", name="Proj A")
+    b = register_student(client, email="proj-b@example.com", name="Proj B")
+    ha, hb = auth_headers(a), auth_headers(b)
+    res = client.post(
+        "/api/v1/collab-projects",
+        headers=ha,
+        json={
+            "title": "AI career assistant",
+            "description": "Build an AI-powered career assistant for students across colleges.",
+            "technologies": ["React", "Python"],
+            "required_skills": ["Python"],
+            "roles_needed": ["React developer", "ML engineer"],
+            "positions": 2,
+            "difficulty": "intermediate",
+            "duration_weeks": 6,
+        },
+    )
+    assert res.status_code == 201, res.text
+    pid = res.json()["id"]
+    assert client.get("/api/v1/collab-projects", headers=hb, params={"technology": "react"}).json()
+    app = client.post(
+        f"/api/v1/collab-projects/{pid}/apply",
+        headers=hb,
+        json={"role": "React developer", "message": "I build React apps."},
+    )
+    assert app.status_code == 201, app.text
+    apps = client.get(f"/api/v1/collab-projects/{pid}/applications", headers=ha).json()
+    assert len(apps) == 1
+    res = client.post(
+        f"/api/v1/collab-projects/{pid}/applications/{apps[0]['id']}/respond",
+        headers=ha,
+        json={"approve": True},
+    )
+    assert res.json()["status"] == "accepted"
+    detail = client.get(f"/api/v1/collab-projects/{pid}", headers=hb).json()
+    assert detail["is_member"] and detail["member_count"] == 2
+    task = client.post(
+        f"/api/v1/collab-projects/{pid}/tasks", headers=hb, json={"title": "Build landing page"}
+    )
+    assert task.status_code == 201
+    assert (
+        client.patch(
+            f"/api/v1/collab-projects/{pid}/tasks/{task.json()['id']}", headers=hb, json={"status": "done"}
+        ).json()["status"]
+        == "done"
+    )
+    assert (
+        client.post(
+            f"/api/v1/collab-projects/{pid}/updates", headers=hb, json={"body": "Landing page shipped."}
+        ).status_code
+        == 201
+    )
+    done = client.patch(f"/api/v1/collab-projects/{pid}", headers=ha, json={"status": "completed"})
+    assert done.json()["status"] == "completed"

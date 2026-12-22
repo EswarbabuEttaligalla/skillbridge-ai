@@ -881,3 +881,435 @@ def put_prefs(
     pref.muted_kinds = payload.muted_kinds
     db.commit()
     return {"muted_kinds": pref.muted_kinds}
+
+
+# --------------------------------------------------- collaboration projects
+from datetime import UTC, datetime  # noqa: E402
+
+from app.models.ecosystem import (  # noqa: E402
+    CollabProject,
+    ProjectApplication,
+    ProjectMember,
+    ProjectTask,
+    ProjectUpdate,
+)
+
+
+class CollabProjectIn(BaseModel):
+    title: str = Field(min_length=4, max_length=200)
+    description: str = Field(min_length=20, max_length=5000)
+    technologies: list[str] = Field(default_factory=list, max_length=20)
+    required_skills: list[str] = Field(default_factory=list, max_length=20)
+    roles_needed: list[str] = Field(default_factory=list, max_length=10)
+    positions: int = Field(default=1, ge=1, le=20)
+    difficulty: str = Field(default="intermediate", pattern="^(beginner|intermediate|advanced)$")
+    duration_weeks: int | None = Field(default=None, ge=1, le=52)
+    application_deadline: datetime | None = None
+    github_url: str | None = Field(default=None, max_length=500)
+
+
+def project_out(db: Session, viewer: User, p: CollabProject, detail: bool = False) -> dict:
+    owner = db.get(User, p.owner_id)
+    members = list(db.scalars(select(ProjectMember).where(ProjectMember.project_id == p.id)))
+    data = {
+        "id": p.id,
+        "title": p.title,
+        "description": p.description,
+        "technologies": p.technologies or [],
+        "required_skills": p.required_skills or [],
+        "roles_needed": p.roles_needed or [],
+        "positions": p.positions,
+        "difficulty": p.difficulty,
+        "duration_weeks": p.duration_weeks,
+        "application_deadline": p.application_deadline,
+        "github_url": p.github_url,
+        "status": p.status,
+        "owner": public_profile(db, viewer, owner) if owner else None,
+        "member_count": len(members),
+        "is_owner": p.owner_id == viewer.id,
+        "is_member": any(m.user_id == viewer.id for m in members),
+        "created_at": p.created_at,
+    }
+    if detail:
+        data["members"] = [
+            {
+                "user_id": m.user_id,
+                "role": m.role,
+                "student": public_profile(db, viewer, db.get(User, m.user_id))
+                if db.get(User, m.user_id)
+                else None,
+            }
+            for m in members
+        ]
+        data["tasks"] = [
+            {
+                "id": t.id,
+                "title": t.title,
+                "status": t.status,
+                "assignee_id": t.assignee_id,
+            }
+            for t in db.scalars(
+                select(ProjectTask).where(ProjectTask.project_id == p.id).order_by(ProjectTask.created_at)
+            )
+        ]
+        data["updates"] = [
+            {
+                "id": u.id,
+                "author_id": u.author_id,
+                "author_name": (db.get(User, u.author_id).full_name if db.get(User, u.author_id) else ""),
+                "body": u.body,
+                "created_at": u.created_at,
+            }
+            for u in db.scalars(
+                select(ProjectUpdate)
+                .where(ProjectUpdate.project_id == p.id)
+                .order_by(ProjectUpdate.created_at.desc())
+                .limit(50)
+            )
+        ]
+        my_app = db.scalar(
+            select(ProjectApplication).where(
+                ProjectApplication.project_id == p.id,
+                ProjectApplication.applicant_id == viewer.id,
+            )
+        )
+        data["my_application"] = (
+            {"id": my_app.id, "status": my_app.status, "role": my_app.role} if my_app else None
+        )
+    return data
+
+
+@router.post("/collab-projects", status_code=status.HTTP_201_CREATED)
+def create_collab_project(
+    payload: CollabProjectIn, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    p = CollabProject(owner_id=user.id, **payload.model_dump())
+    db.add(p)
+    db.flush()
+    db.add(ProjectMember(project_id=p.id, user_id=user.id, role="Project lead"))
+    db.commit()
+    db.refresh(p)
+    return project_out(db, user, p, detail=True)
+
+
+@router.get("/collab-projects")
+def list_collab_projects(
+    q: str = Query(default="", max_length=120),
+    technology: str | None = Query(default=None, max_length=80),
+    role: str | None = Query(default=None, max_length=80),
+    status_filter: str = Query(default="open", alias="status"),
+    mine: bool = False,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    stmt = select(CollabProject)
+    if mine:
+        member_ids = select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)
+        stmt = stmt.where(or_(CollabProject.owner_id == user.id, CollabProject.id.in_(member_ids)))
+    elif status_filter != "all":
+        stmt = stmt.where(CollabProject.status == status_filter)
+    if q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(or_(CollabProject.title.ilike(like), CollabProject.description.ilike(like)))
+    rows = list(db.scalars(stmt.order_by(CollabProject.created_at.desc()).limit(200)))
+    out = []
+    for p in rows:
+        if is_blocked(db, user.id, p.owner_id):
+            continue
+        if technology and technology.lower() not in [t.lower() for t in (p.technologies or [])]:
+            continue
+        if role and role.lower() not in [r.lower() for r in (p.roles_needed or [])]:
+            continue
+        out.append(project_out(db, user, p))
+    return out
+
+
+@router.get("/collab-projects/{project_id}")
+def collab_project_detail(
+    project_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    p = db.get(CollabProject, project_id)
+    if not p or is_blocked(db, user.id, p.owner_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    return project_out(db, user, p, detail=True)
+
+
+class CollabProjectPatch(BaseModel):
+    status: str | None = Field(default=None, pattern="^(open|in_progress|completed|closed)$")
+    github_url: str | None = Field(default=None, max_length=500)
+    positions: int | None = Field(default=None, ge=1, le=20)
+
+
+@router.patch("/collab-projects/{project_id}")
+def patch_collab_project(
+    project_id: uuid.UUID,
+    payload: CollabProjectPatch,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    p = db.get(CollabProject, project_id)
+    if not p or p.owner_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(p, k, v)
+    if payload.status == "completed":
+        # Completion records PROJECT_EVIDENCED skill evidence for members —
+        # never assessment-verified proficiency.
+        from app.models.platform import StudentSkill
+
+        for m in db.scalars(select(ProjectMember).where(ProjectMember.project_id == p.id)):
+            for skill_name in p.required_skills or []:
+                skill = db.scalar(select(Skill).where(func.lower(Skill.name) == skill_name.lower()))
+                if not skill:
+                    continue
+                exists = db.scalar(
+                    select(StudentSkill).where(
+                        StudentSkill.user_id == m.user_id,
+                        StudentSkill.skill_id == skill.id,
+                        StudentSkill.evidence_type == EvidenceType.project_evidenced,
+                    )
+                )
+                if not exists:
+                    db.add(
+                        StudentSkill(
+                            user_id=m.user_id,
+                            skill_id=skill.id,
+                            evidence_type=EvidenceType.project_evidenced,
+                            proficiency=5.0,
+                            confidence=0.6,
+                            source_ref=f"collab:{p.id}",
+                            evidence={"project": p.title},
+                        )
+                    )
+            notify(
+                db,
+                m.user_id,
+                "project_completed",
+                "Project completed",
+                f"'{p.title}' was marked completed. Project-evidenced skills were recorded.",
+                f"/collab-projects/{p.id}",
+            )
+    db.commit()
+    return project_out(db, user, p, detail=True)
+
+
+class ApplicationIn(BaseModel):
+    role: str = Field(min_length=2, max_length=120)
+    message: str = Field(default="", max_length=2000)
+
+
+@router.post("/collab-projects/{project_id}/apply", status_code=status.HTTP_201_CREATED)
+def apply_to_project(
+    project_id: uuid.UUID,
+    payload: ApplicationIn,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    p = db.get(CollabProject, project_id)
+    if not p or p.status != "open":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not open for applications")
+    if p.owner_id == user.id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "You own this project")
+    if is_blocked(db, user.id, p.owner_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    if p.application_deadline:
+        deadline = p.application_deadline
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=UTC)
+        if deadline < datetime.now(UTC):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Application deadline passed")
+    existing = db.scalar(
+        select(ProjectApplication).where(
+            ProjectApplication.project_id == p.id, ProjectApplication.applicant_id == user.id
+        )
+    )
+    if existing and existing.status in ("pending", "accepted"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "You already applied to this project")
+    if existing:
+        existing.role, existing.message, existing.status = payload.role, payload.message, "pending"
+        app_row = existing
+    else:
+        app_row = ProjectApplication(project_id=p.id, applicant_id=user.id, **payload.model_dump())
+        db.add(app_row)
+    notify(
+        db,
+        p.owner_id,
+        "project_application",
+        "New project application",
+        f"{user.full_name} applied to '{p.title}' as {payload.role}.",
+        f"/collab-projects/{p.id}",
+    )
+    db.commit()
+    db.refresh(app_row)
+    return {"id": app_row.id, "status": app_row.status}
+
+
+@router.delete("/collab-projects/{project_id}/apply")
+def withdraw_application(
+    project_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    app_row = db.scalar(
+        select(ProjectApplication).where(
+            ProjectApplication.project_id == project_id,
+            ProjectApplication.applicant_id == user.id,
+        )
+    )
+    if not app_row or app_row.status != "pending":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Pending application not found")
+    app_row.status = "withdrawn"
+    db.commit()
+    return {"status": "withdrawn"}
+
+
+@router.get("/collab-projects/{project_id}/applications")
+def list_applications(
+    project_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    p = db.get(CollabProject, project_id)
+    if not p or p.owner_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    rows = db.scalars(
+        select(ProjectApplication)
+        .where(ProjectApplication.project_id == p.id)
+        .order_by(ProjectApplication.created_at.desc())
+    )
+    return [
+        {
+            "id": a.id,
+            "role": a.role,
+            "message": a.message,
+            "status": a.status,
+            "student": public_profile(db, user, db.get(User, a.applicant_id))
+            if db.get(User, a.applicant_id)
+            else None,
+        }
+        for a in rows
+    ]
+
+
+@router.post("/collab-projects/{project_id}/applications/{application_id}/respond")
+def respond_application(
+    project_id: uuid.UUID,
+    application_id: uuid.UUID,
+    payload: AffiliationDecisionIn,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    p = db.get(CollabProject, project_id)
+    if not p or p.owner_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    a = db.get(ProjectApplication, application_id)
+    if not a or a.project_id != p.id or a.status != "pending":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Application not found")
+    if payload.approve:
+        member_count = (
+            db.scalar(select(func.count()).select_from(ProjectMember).where(ProjectMember.project_id == p.id))
+            or 0
+        )
+        if member_count - 1 >= p.positions:
+            raise HTTPException(status.HTTP_409_CONFLICT, "All positions are filled")
+        a.status = "accepted"
+        if not db.scalar(
+            select(ProjectMember).where(
+                ProjectMember.project_id == p.id, ProjectMember.user_id == a.applicant_id
+            )
+        ):
+            db.add(ProjectMember(project_id=p.id, user_id=a.applicant_id, role=a.role))
+        notify(
+            db,
+            a.applicant_id,
+            "project_application_accepted",
+            "Application accepted",
+            f"You joined '{p.title}' as {a.role}.",
+            f"/collab-projects/{p.id}",
+        )
+    else:
+        a.status = "rejected"
+        notify(
+            db,
+            a.applicant_id,
+            "project_application_rejected",
+            "Application update",
+            f"Your application to '{p.title}' was not accepted this time.",
+            f"/collab-projects/{p.id}",
+        )
+    db.commit()
+    return {"id": a.id, "status": a.status}
+
+
+def _member_or_404(db: Session, project_id: uuid.UUID, user: User) -> CollabProject:
+    p = db.get(CollabProject, project_id)
+    if not p:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    if p.owner_id != user.id and not db.scalar(
+        select(ProjectMember).where(ProjectMember.project_id == p.id, ProjectMember.user_id == user.id)
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only project members can do this")
+    return p
+
+
+class TaskIn(BaseModel):
+    title: str = Field(min_length=3, max_length=240)
+    assignee_id: uuid.UUID | None = None
+
+
+@router.post("/collab-projects/{project_id}/tasks", status_code=status.HTTP_201_CREATED)
+def create_task(
+    project_id: uuid.UUID, payload: TaskIn, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    p = _member_or_404(db, project_id, user)
+    t = ProjectTask(project_id=p.id, created_by=user.id, **payload.model_dump())
+    db.add(t)
+    db.commit()
+    db.refresh(t)
+    return {"id": t.id, "title": t.title, "status": t.status, "assignee_id": t.assignee_id}
+
+
+class TaskPatch(BaseModel):
+    status: str = Field(pattern="^(todo|in_progress|done)$")
+
+
+@router.patch("/collab-projects/{project_id}/tasks/{task_id}")
+def patch_task(
+    project_id: uuid.UUID,
+    task_id: uuid.UUID,
+    payload: TaskPatch,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    _member_or_404(db, project_id, user)
+    t = db.get(ProjectTask, task_id)
+    if not t or t.project_id != project_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Task not found")
+    t.status = payload.status
+    db.commit()
+    return {"id": t.id, "status": t.status}
+
+
+class UpdateIn(BaseModel):
+    body: str = Field(min_length=2, max_length=3000)
+
+
+@router.post("/collab-projects/{project_id}/updates", status_code=status.HTTP_201_CREATED)
+def post_update(
+    project_id: uuid.UUID,
+    payload: UpdateIn,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    p = _member_or_404(db, project_id, user)
+    u = ProjectUpdate(project_id=p.id, author_id=user.id, body=payload.body)
+    db.add(u)
+    for m in db.scalars(select(ProjectMember).where(ProjectMember.project_id == p.id)):
+        if m.user_id != user.id:
+            notify(
+                db,
+                m.user_id,
+                "project_update",
+                "Project update",
+                f"New update on '{p.title}'.",
+                f"/collab-projects/{p.id}",
+            )
+    db.commit()
+    db.refresh(u)
+    return {"id": u.id, "body": u.body}

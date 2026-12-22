@@ -516,3 +516,256 @@ export function NotificationsPage() {
     </div>
   );
 }
+
+import { collab, type CollabProject } from '../api/ecosystem';
+
+function ProjectCard({ p }: { p: CollabProject }) {
+  return (
+    <article className="card space-y-2">
+      <Link to={`/collab-projects/${p.id}`} className="font-semibold hover:text-indigo-700">{p.title}</Link>
+      <p className="line-clamp-3 text-sm text-slate-500">{p.description}</p>
+      <p className="text-xs text-slate-400">
+        {p.owner ? `by ${p.owner.name}${p.owner.college ? ` · ${p.owner.college}` : ''} · ` : ''}
+        {p.member_count} member{p.member_count === 1 ? '' : 's'} · {p.positions} open position{p.positions === 1 ? '' : 's'} · {p.difficulty}
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        {p.technologies.map((t) => (
+          <span key={t} className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">{t}</span>
+        ))}
+        {p.roles_needed.map((r) => (
+          <span key={r} className="rounded-full bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-800">Needs: {r}</span>
+        ))}
+      </div>
+    </article>
+  );
+}
+
+export function CollabProjectsPage() {
+  const [q, setQ] = useState('');
+  const [tech, setTech] = useState('');
+  const [mine, setMine] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState({
+    title: '', description: '', technologies: '', required_skills: '',
+    roles_needed: '', positions: '2', difficulty: 'intermediate', duration_weeks: '6',
+  });
+  const { data, isLoading } = useQuery({
+    queryKey: ['collab', q, tech, mine],
+    queryFn: () => collab.list({ q, technology: tech, mine: mine ? 'true' : undefined, status: mine ? 'all' : 'open' }),
+  });
+  const create = useMutation({
+    mutationFn: () => collab.create({
+      title: form.title, description: form.description,
+      technologies: form.technologies.split(',').map((x) => x.trim()).filter(Boolean),
+      required_skills: form.required_skills.split(',').map((x) => x.trim()).filter(Boolean),
+      roles_needed: form.roles_needed.split(',').map((x) => x.trim()).filter(Boolean),
+      positions: Number(form.positions) || 1, difficulty: form.difficulty,
+      duration_weeks: Number(form.duration_weeks) || null,
+    }),
+    onSuccess: () => {
+      setNotice('Project published. Students from any college can now apply.');
+      setShowForm(false);
+      queryClient.invalidateQueries({ queryKey: ['collab'] });
+    },
+    onError: (e) => setNotice(e instanceof Error ? e.message : 'Could not publish'),
+  });
+  const f = (label: string, key: keyof typeof form, ph = '') => (
+    <label className="text-sm">{label}
+      <input className="input mt-1" placeholder={ph} value={form[key]}
+        onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+    </label>
+  );
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Project Collaboration"
+        subtitle="Find teammates from any college, or publish your project idea and recruit your team."
+        action={<button type="button" className="btn-primary" onClick={() => setShowForm(!showForm)}>
+          {showForm ? 'Close' : 'Publish a project'}</button>} />
+      {notice && <Notice>{notice}</Notice>}
+      {showForm && (
+        <section className="card max-w-3xl space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            {f('Project title *', 'title', 'AI-powered career assistant')}
+            {f('Technologies (comma separated)', 'technologies', 'React, Python, PostgreSQL')}
+            {f('Roles needed (comma separated)', 'roles_needed', 'React developer, ML engineer')}
+            {f('Required skills (comma separated)', 'required_skills', 'Python, React')}
+            {f('Open positions', 'positions')}
+            {f('Duration (weeks)', 'duration_weeks')}
+            <label className="text-sm">Difficulty
+              <select className="input mt-1" value={form.difficulty}
+                onChange={(e) => setForm({ ...form, difficulty: e.target.value })}>
+                <option value="beginner">Beginner</option>
+                <option value="intermediate">Intermediate</option>
+                <option value="advanced">Advanced</option>
+              </select>
+            </label>
+          </div>
+          <label className="block text-sm">Description *
+            <textarea className="input mt-1" rows={4} value={form.description}
+              placeholder="What are you building, who is it for, and what will teammates do?"
+              onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </label>
+          <button type="button" className="btn-primary" disabled={create.isPending}
+            onClick={() => create.mutate()}>Publish project</button>
+        </section>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <input className="input max-w-xs" placeholder="Search projects" aria-label="Search projects"
+          value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="input max-w-xs" placeholder="Technology (e.g. React)" aria-label="Filter by technology"
+          value={tech} onChange={(e) => setTech(e.target.value)} />
+        <button type="button" className={mine ? 'btn-primary' : 'btn-secondary'}
+          onClick={() => setMine(!mine)}>My projects</button>
+      </div>
+      {isLoading ? <p className="text-slate-500">Loading projects…</p>
+        : !data?.length ? <EmptyState title="No projects found">Publish the first project idea and recruit teammates from other colleges.</EmptyState>
+        : <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {data.map((p) => <ProjectCard key={p.id} p={p} />)}
+          </section>}
+    </div>
+  );
+}
+
+export function CollabProjectDetailPage() {
+  const { projectId = '' } = useParams();
+  const queryClient = useQueryClient();
+  const [role, setRole] = useState('');
+  const [message, setMessage] = useState('');
+  const [taskTitle, setTaskTitle] = useState('');
+  const [updateBody, setUpdateBody] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const { data: p, isLoading, error } = useQuery({
+    queryKey: ['collab', projectId], queryFn: () => collab.get(projectId),
+  });
+  const { data: applications } = useQuery({
+    queryKey: ['collab-apps', projectId], queryFn: () => collab.applications(projectId),
+    enabled: !!p?.is_owner,
+  });
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['collab', projectId] });
+    queryClient.invalidateQueries({ queryKey: ['collab-apps', projectId] });
+  };
+  const act = async (fn: () => Promise<unknown>, done: string) => {
+    try { await fn(); setNotice(done); refresh(); }
+    catch (e) { setNotice(e instanceof Error ? e.message : 'Action failed'); }
+  };
+  if (isLoading) return <p className="text-slate-500">Loading project…</p>;
+  if (error || !p) return <p role="alert" className="card text-red-700">Project not found.</p>;
+  return (
+    <div className="max-w-4xl space-y-6">
+      <PageHeader title={p.title}
+        subtitle={`${p.status.replace('_', ' ')} · ${p.difficulty}${p.duration_weeks ? ` · ${p.duration_weeks} weeks` : ''}${p.owner ? ` · by ${p.owner.name}` : ''}`} />
+      {notice && <Notice>{notice}</Notice>}
+      <section className="card space-y-3">
+        <p className="text-sm text-slate-600">{p.description}</p>
+        <p className="text-sm"><strong>Technologies:</strong> {p.technologies.join(', ') || '—'}</p>
+        <p className="text-sm"><strong>Roles needed:</strong> {p.roles_needed.join(', ') || '—'} ({p.positions} positions)</p>
+        {p.github_url && <a className="text-sm font-medium text-indigo-600" href={p.github_url} target="_blank" rel="noreferrer">GitHub repository</a>}
+        {p.is_owner && p.status !== 'completed' && (
+          <div className="flex gap-2">
+            <button type="button" className="btn-secondary !py-1.5"
+              onClick={() => act(() => collab.patch(p.id, { status: 'in_progress' }), 'Project started.')}>Start project</button>
+            <button type="button" className="btn-primary !py-1.5"
+              onClick={() => act(() => collab.patch(p.id, { status: 'completed' }),
+                'Project completed. Project-evidenced skills recorded for members.')}>Mark completed</button>
+          </div>
+        )}
+      </section>
+      <section className="card space-y-3">
+        <h2 className="font-semibold">Team ({p.member_count})</h2>
+        <ul className="space-y-1 text-sm">
+          {p.members?.map((m) => (
+            <li key={m.user_id}>
+              {m.student ? <Link className="font-medium text-indigo-600" to={`/students/${m.user_id}/public`}>{m.student.name}</Link> : 'Student'}
+              {' — '}{m.role}{m.student?.college ? ` · ${m.student.college}` : ''}
+            </li>
+          ))}
+        </ul>
+      </section>
+      {!p.is_member && p.status === 'open' && (
+        <section className="card space-y-3">
+          <h2 className="font-semibold">Apply to join</h2>
+          {p.my_application?.status === 'pending' ? (
+            <>
+              <p className="text-sm text-slate-500">Your application as {p.my_application.role} is pending.</p>
+              <button type="button" className="btn-secondary"
+                onClick={() => act(() => collab.withdraw(p.id), 'Application withdrawn.')}>Withdraw application</button>
+            </>
+          ) : (
+            <>
+              <input className="input" placeholder="Role you want (e.g. React developer)"
+                aria-label="Role you want" value={role} onChange={(e) => setRole(e.target.value)} />
+              <textarea className="input" rows={3} placeholder="Why are you a good fit? Links to your work help."
+                aria-label="Application message" value={message} onChange={(e) => setMessage(e.target.value)} />
+              <button type="button" className="btn-primary" disabled={role.trim().length < 2}
+                onClick={() => act(() => collab.apply(p.id, role, message), 'Application sent.')}>Apply</button>
+            </>
+          )}
+        </section>
+      )}
+      {p.is_owner && applications && (
+        <section className="card space-y-3">
+          <h2 className="font-semibold">Applications</h2>
+          {!applications.length ? <p className="text-sm text-slate-500">No applications yet.</p>
+            : applications.map((a) => (
+              <div key={a.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div className="text-sm">
+                  <strong>{a.student?.name ?? 'Student'}</strong> — {a.role} · {a.status}
+                  {a.message && <p className="text-slate-500">{a.message}</p>}
+                </div>
+                {a.status === 'pending' && (
+                  <div className="flex gap-2">
+                    <button type="button" className="btn-primary !py-1.5"
+                      onClick={() => act(() => collab.respond(p.id, a.id, true), 'Applicant accepted.')}>Accept</button>
+                    <button type="button" className="btn-secondary !py-1.5"
+                      onClick={() => act(() => collab.respond(p.id, a.id, false), 'Applicant rejected.')}>Reject</button>
+                  </div>
+                )}
+              </div>
+            ))}
+        </section>
+      )}
+      {p.is_member && (
+        <>
+          <section className="card space-y-3">
+            <h2 className="font-semibold">Tasks</h2>
+            <ul className="space-y-2 text-sm">
+              {p.tasks?.map((t) => (
+                <li key={t.id} className="flex items-center justify-between gap-3">
+                  <span className={t.status === 'done' ? 'line-through text-slate-400' : ''}>{t.title}</span>
+                  <select className="input !w-auto !py-1" value={t.status} aria-label={`Status of ${t.title}`}
+                    onChange={(e) => act(() => collab.setTask(p.id, t.id, e.target.value), 'Task updated.')}>
+                    <option value="todo">To do</option>
+                    <option value="in_progress">In progress</option>
+                    <option value="done">Done</option>
+                  </select>
+                </li>
+              ))}
+            </ul>
+            <div className="flex gap-2">
+              <input className="input" placeholder="New task" aria-label="New task"
+                value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} />
+              <button type="button" className="btn-primary" disabled={taskTitle.trim().length < 3}
+                onClick={() => act(async () => { await collab.addTask(p.id, taskTitle); setTaskTitle(''); }, 'Task added.')}>Add</button>
+            </div>
+          </section>
+          <section className="card space-y-3">
+            <h2 className="font-semibold">Progress updates</h2>
+            {p.updates?.map((u) => (
+              <div key={u.id} className="text-sm">
+                <strong>{u.author_name}</strong> <span className="text-slate-400">{new Date(u.created_at).toLocaleString()}</span>
+                <p className="text-slate-600">{u.body}</p>
+              </div>
+            ))}
+            <textarea className="input" rows={2} placeholder="Share progress with your team…"
+              aria-label="Progress update" value={updateBody} onChange={(e) => setUpdateBody(e.target.value)} />
+            <button type="button" className="btn-primary" disabled={updateBody.trim().length < 2}
+              onClick={() => act(async () => { await collab.addUpdate(p.id, updateBody); setUpdateBody(''); }, 'Update posted.')}>Post update</button>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

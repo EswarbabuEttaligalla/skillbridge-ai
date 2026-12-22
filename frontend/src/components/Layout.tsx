@@ -13,6 +13,7 @@ const STUDENT_NAV: NavItem[] = [
   { to: '/discover', label: 'Discover Students' },
   { to: '/connections', label: 'My Network' },
   { to: '/notifications', label: 'Notifications' },
+  { to: '/collab-projects', label: 'Project Collaboration' },
   { to: '/resume', label: 'Resume Intelligence' },
   { to: '/skills', label: 'My Skills' },
   { to: '/careers', label: 'Career Explorer' },

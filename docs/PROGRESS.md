@@ -392,3 +392,11 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   connection actions on public profiles.
 - Tests: connection/follow/block/report/notification backend test passed;
   Ruff clean; frontend typecheck clean, 5 tests passed.
+
+## Ecosystem Phase 4 — project collaboration marketplace
+- Publish/search/filter projects, apply/withdraw, owner review accept/
+  reject with position caps, team members, tasks, progress updates,
+  GitHub link, completion records PROJECT_EVIDENCED skills only.
+  Migration `c1e5a004`. Frontend marketplace + project detail/team/tasks.
+- Tests: marketplace flow backend test passed; Ruff clean; frontend
+  typecheck clean, 5 tests passed.

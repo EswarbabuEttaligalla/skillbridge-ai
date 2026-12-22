@@ -79,3 +79,40 @@ export const network = {
   setPrefs: (muted: string[]) =>
     api('/notifications/preferences', { method: 'PUT', body: JSON.stringify({ muted_kinds: muted }) }),
 };
+
+export interface CollabProject {
+  id: string; title: string; description: string; technologies: string[];
+  required_skills: string[]; roles_needed: string[]; positions: number;
+  difficulty: string; duration_weeks: number | null;
+  application_deadline: string | null; github_url: string | null; status: string;
+  owner: PublicStudent | null; member_count: number; is_owner: boolean; is_member: boolean;
+  members?: { user_id: string; role: string; student: PublicStudent | null }[];
+  tasks?: { id: string; title: string; status: string; assignee_id: string | null }[];
+  updates?: { id: string; author_name: string; body: string; created_at: string }[];
+  my_application?: { id: string; status: string; role: string } | null;
+}
+
+export const collab = {
+  list: (params: Record<string, string | undefined>) =>
+    api<CollabProject[]>(`/collab-projects${qs(params)}`),
+  get: (id: string) => api<CollabProject>(`/collab-projects/${id}`),
+  create: (body: Record<string, unknown>) =>
+    api<CollabProject>('/collab-projects', { method: 'POST', body: JSON.stringify(body) }),
+  patch: (id: string, body: Record<string, unknown>) =>
+    api<CollabProject>(`/collab-projects/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  apply: (id: string, role: string, message: string) =>
+    api(`/collab-projects/${id}/apply`, { method: 'POST', body: JSON.stringify({ role, message }) }),
+  withdraw: (id: string) => api(`/collab-projects/${id}/apply`, { method: 'DELETE' }),
+  applications: (id: string) =>
+    api<{ id: string; role: string; message: string; status: string; student: PublicStudent | null }[]>(
+      `/collab-projects/${id}/applications`),
+  respond: (pid: string, aid: string, approve: boolean) =>
+    api(`/collab-projects/${pid}/applications/${aid}/respond`,
+      { method: 'POST', body: JSON.stringify({ approve }) }),
+  addTask: (id: string, title: string) =>
+    api(`/collab-projects/${id}/tasks`, { method: 'POST', body: JSON.stringify({ title }) }),
+  setTask: (pid: string, tid: string, status: string) =>
+    api(`/collab-projects/${pid}/tasks/${tid}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  addUpdate: (id: string, body: string) =>
+    api(`/collab-projects/${id}/updates`, { method: 'POST', body: JSON.stringify({ body }) }),
+};
