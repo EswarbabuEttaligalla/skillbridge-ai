@@ -184,6 +184,7 @@ def test_production_config_fails_fast():
         cookie_secure=True,
         expose_dev_tokens=False,
         frontend_url="https://skillbridge.example.com",
+        sandbox_mode="disabled",
         _env_file=None,
     )
     assert ok.environment == "production"

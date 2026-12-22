@@ -11,6 +11,7 @@ PROD = dict(
     jwt_secret="x" * 40,
     cookie_secure=True,
     expose_dev_tokens=False,
+    sandbox_mode="disabled",
     _env_file=None,
 )
 
