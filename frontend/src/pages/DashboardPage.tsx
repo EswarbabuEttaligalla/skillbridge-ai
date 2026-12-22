@@ -7,7 +7,7 @@ import { platform } from '../api/platform';
 import { Notice, PageHeader } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { CollegePicker, EcosystemDashboardWidgets } from './EcosystemPages';
-import { eco, type College } from '../api/ecosystem';
+import { announcements, eco, type College } from '../api/ecosystem';
 
 
 function CompletenessRing({ value }: { value: number }) {
@@ -36,6 +36,7 @@ function StudentDashboard() {
   const { data: roadmap } = useQuery({ queryKey: ['roadmap'], queryFn: platform.currentRoadmap });
   const { data: resumes } = useQuery({ queryKey: ['resumes'], queryFn: platform.resumes });
   const { data: interviewData } = useQuery({ queryKey: ['interviews'], queryFn: platform.interviews });
+  const { data: anns } = useQuery({ queryKey: ['announcements'], queryFn: announcements.list });
   if (isLoading) return <p className="text-slate-500">Loading your dashboard…</p>;
   if (error || !profile) return <p role="alert" className="card text-red-700">Could not load your profile. Please refresh.</p>;
 
@@ -53,6 +54,12 @@ function StudentDashboard() {
         subtitle={profile.institution_name
           ? `${profile.institution_name}${profile.department_name ? ` · ${profile.department_name}` : ''}`
           : 'Your career-readiness workspace'} />
+      {(anns ?? []).slice(0, 3).map((a) => (
+        <section key={a.id} className="card border-indigo-100 bg-indigo-50/50">
+          <h2 className="font-semibold">{a.title}</h2>
+          <p className="mt-1 text-sm text-slate-600">{a.body}</p>
+        </section>
+      ))}
 
       <section className="grid gap-5 lg:grid-cols-3">
         <div className="card flex items-center gap-5">

@@ -33,6 +33,7 @@ const STUDENT_NAV: NavItem[] = [
 
 const STAFF_NAV: NavItem[] = [
   { to: '/', label: 'Institution Overview' },
+  { to: '/notifications', label: 'Notifications' },
   { to: '/students', label: 'Students' },
   { to: '/institutions', label: 'Departments & Staff' },
   { to: '/analytics', label: 'Skill Analytics' },
@@ -41,7 +42,8 @@ const STAFF_NAV: NavItem[] = [
 
 const ADMIN_NAV: NavItem[] = [
   { to: '/', label: 'Platform Overview' },
-  { to: '/admin', label: 'Users, Activity & Config' },
+  { to: '/admin', label: 'Platform Administration' },
+  { to: '/notifications', label: 'Notifications' },
   { to: '/institutions', label: 'Institutions' },
   { to: '/students', label: 'Students' },
   { to: '/analytics', label: 'Skill Analytics' },

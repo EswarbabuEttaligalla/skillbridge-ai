@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { downloadFile, platform } from '../api/platform';
 import { institutionService } from '../api/services';
 import { useAuth } from '../context/AuthContext';
-import { Notice, PageHeader } from '../components/ui';
+import { EmptyState, Notice, PageHeader } from '../components/ui';
 
 const COLOURS = ['#4f46e5', '#0d9488', '#f59e0b', '#ec4899', '#64748b', '#84cc16', '#06b6d4'];
 
@@ -147,40 +147,345 @@ export function AnalyticsPage() {
 
 export function AdminPage() {
   const { user } = useAuth();
-  const { data: overview } = useQuery({ queryKey: ['admin-overview'], queryFn: platform.adminOverview });
-  const { data: users } = useQuery({ queryKey: ['admin-users'], queryFn: platform.adminUsers });
-  const { data: audit } = useQuery({ queryKey: ['audit-logs'], queryFn: platform.auditLogs });
-  const { data: config } = useQuery({ queryKey: ['admin-config'], queryFn: platform.adminConfig });
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState('overview');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [requestStatus, setRequestStatus] = useState('pending');
+  const [requestQ, setRequestQ] = useState('');
+  const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
+  const [userQ, setUserQ] = useState('');
+  const [suspendReasons, setSuspendReasons] = useState<Record<string, string>>({});
+  const [reportStatus, setReportStatus] = useState('open');
+  const [announcement, setAnnouncement] = useState({ title: '', body: '', audience: 'all' });
+
+  const overview = useQuery({ queryKey: ['admin-overview'], queryFn: platform.adminOverview });
+  const requests = useQuery({
+    queryKey: ['admin-college-requests', requestStatus, requestQ],
+    queryFn: () => platform.adminCollegeRequests({ status: requestStatus || undefined, q: requestQ, limit: 50 }),
+    enabled: tab === 'colleges',
+  });
+  const users = useQuery({
+    queryKey: ['admin-users', userQ],
+    queryFn: () => platform.adminUsers({ search: userQ || undefined, limit: 50 }),
+    enabled: tab === 'users',
+  });
+  const reports = useQuery({
+    queryKey: ['admin-reports', reportStatus],
+    queryFn: () => platform.adminReports(reportStatus || undefined),
+    enabled: tab === 'reports',
+  });
+  const events = useQuery({
+    queryKey: ['admin-events'],
+    queryFn: () => platform.adminEvents(),
+    enabled: tab === 'events',
+  });
+  const system = useQuery({
+    queryKey: ['admin-system'], queryFn: platform.adminSystem, enabled: tab === 'system',
+  });
+  const audit = useQuery({
+    queryKey: ['audit-logs'], queryFn: () => platform.auditLogs({ limit: 50 }),
+    enabled: tab === 'audit',
+  });
+  const config = useQuery({
+    queryKey: ['admin-config'], queryFn: platform.adminConfig, enabled: tab === 'system',
+  });
+
+  const act = async (fn: () => Promise<unknown>, success: string) => {
+    try {
+      await fn();
+      setNotice(success);
+      queryClient.invalidateQueries();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Action failed');
+    }
+  };
+
+  const tabs: Array<[string, string]> = [
+    ['overview', 'Overview'],
+    ['colleges', `College requests${overview.data ? ` (${overview.data.pending_college_requests ?? 0} pending)` : ''}`],
+    ['users', 'Users'],
+    ['reports', `Reports${overview.data ? ` (${overview.data.open_reports ?? 0} open)` : ''}`],
+    ['events', 'Events & opportunities'],
+    ['announcements', 'Announcements'],
+    ['system', 'System & email'],
+    ['audit', 'Audit logs'],
+  ];
 
   return (
     <div className="space-y-6">
       <PageHeader title="Platform Administration"
-        subtitle={`Signed in as ${user?.full_name}. System activity, users and non-secret configuration.`} />
-      <section className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-        {Object.entries(overview ?? {}).map(([label, value]) => (
-          <div key={label} className="card">
-            <p className="text-sm font-medium capitalize text-slate-500">{label.replaceAll('_', ' ')}</p>
-            <p className="mt-1 text-3xl font-bold">{value}</p>
-          </div>
+        subtitle={`Signed in as ${user?.full_name}. College approvals, users, moderation and system health.`} />
+      {notice && <Notice>{notice}</Notice>}
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Administration sections">
+        {tabs.map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={tab === key}
+            className={tab === key ? 'btn-primary !py-1.5' : 'btn-secondary !py-1.5'}
+            onClick={() => setTab(key)}>{label}</button>
         ))}
-      </section>
-      <section className="grid gap-5 xl:grid-cols-2">
-        <div className="card">
-          <h2 className="font-semibold">Users ({users?.total ?? 0})</h2>
-          <ul className="mt-3 divide-y divide-slate-100 text-sm">
-            {(users?.items ?? []).slice(0, 15).map((entry: any) => (
-              <li key={entry.id} className="flex justify-between gap-3 py-2.5">
-                <span><strong>{entry.full_name}</strong><span className="block text-slate-500">{entry.email}</span></span>
-                <span className="text-slate-500">{entry.role.replaceAll('_', ' ')}</span>
-              </li>
+      </div>
+
+      {tab === 'overview' && (
+        overview.isLoading ? <p className="text-slate-500">Loading platform overview…</p>
+        : overview.error ? <Notice tone="error">Could not load the overview.</Notice>
+        : (
+          <section className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+            {Object.entries(overview.data ?? {}).map(([label, value]) => (
+              <div key={label} className="card">
+                <p className="text-sm font-medium capitalize text-slate-500">{label.replaceAll('_', ' ')}</p>
+                <p className="mt-1 text-3xl font-bold">{value}</p>
+              </div>
             ))}
-          </ul>
-        </div>
-        <div className="space-y-5">
+          </section>
+        )
+      )}
+
+      {tab === 'colleges' && (
+        <section className="card space-y-4">
+          <h2 className="font-semibold">College requests ({requests.data?.total ?? 0})</h2>
+          <p className="text-sm text-slate-500">
+            Requests are reviewed by the SkillBridge AI Platform Administration team.
+            Approving adds the college to the searchable directory; it does not verify
+            the requesting student's affiliation.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <select className="input max-w-[180px]" aria-label="Status filter" value={requestStatus}
+              onChange={(e) => setRequestStatus(e.target.value)}>
+              <option value="pending">Pending review</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
+              <option value="">All statuses</option>
+            </select>
+            <input className="input max-w-xs" placeholder="Search name, city, university…"
+              aria-label="Search college requests" value={requestQ}
+              onChange={(e) => setRequestQ(e.target.value)} />
+          </div>
+          {requests.isLoading ? <p className="text-slate-500">Loading requests…</p>
+            : !requests.data?.items.length ? (
+              <EmptyState title="No college requests here">Nothing matches this filter.</EmptyState>
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {requests.data.items.map((r: any) => (
+                  <li key={r.id} className="space-y-2 py-4 text-sm">
+                    <p><strong>{r.name}</strong>
+                      <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold capitalize">
+                        {r.status === 'pending' ? 'Pending review' : r.status}
+                      </span></p>
+                    <p className="text-slate-500">
+                      {[r.university, r.city, r.state, r.country].filter(Boolean).join(' · ') || 'Location not provided'}
+                      {r.website_url && <> · <a className="text-indigo-600" href={r.website_url} target="_blank" rel="noreferrer">{r.website_url}</a></>}
+                    </p>
+                    <p className="text-slate-500">
+                      Requested by {r.requested_by_name ?? 'student'} ({r.requested_by_email ?? '—'})
+                      {' '}on {new Date(r.created_at).toLocaleDateString()}
+                      {r.reviewed_at && <> · reviewed {new Date(r.reviewed_at).toLocaleDateString()}</>}
+                    </p>
+                    {r.decision_reason && <p className="text-slate-600">Decision reason: {r.decision_reason}</p>}
+                    {r.status === 'pending' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button type="button" className="btn-primary !py-1.5"
+                          onClick={() => act(() => platform.decideCollegeRequest(r.id, true), `${r.name} approved and added to the directory.`)}>
+                          Approve
+                        </button>
+                        <input className="input max-w-sm" placeholder="Rejection reason (required)"
+                          aria-label={`Rejection reason for ${r.name}`}
+                          value={rejectReasons[r.id] ?? ''}
+                          onChange={(e) => setRejectReasons({ ...rejectReasons, [r.id]: e.target.value })} />
+                        <button type="button" className="btn-secondary !py-1.5"
+                          disabled={!(rejectReasons[r.id] ?? '').trim()}
+                          onClick={() => act(
+                            () => platform.decideCollegeRequest(r.id, false, rejectReasons[r.id]),
+                            `${r.name} rejected; the student was notified with your reason.`)}>
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+        </section>
+      )}
+
+      {tab === 'users' && (
+        <section className="card space-y-4">
+          <h2 className="font-semibold">Users ({users.data?.total ?? 0})</h2>
+          <input className="input max-w-sm" placeholder="Search name or email…"
+            aria-label="Search users" value={userQ} onChange={(e) => setUserQ(e.target.value)} />
+          {users.isLoading ? <p className="text-slate-500">Loading users…</p>
+            : !users.data?.items.length ? <EmptyState title="No users found">Try another search.</EmptyState>
+            : (
+              <ul className="divide-y divide-slate-100 text-sm">
+                {users.data.items.map((entry: any) => (
+                  <li key={entry.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <span>
+                      <strong>{entry.full_name}</strong>
+                      <span className="block text-slate-500">{entry.email}</span>
+                      <span className="text-xs text-slate-400">
+                        {entry.role.replaceAll('_', ' ')} · {entry.is_active ? 'active' : 'suspended'}
+                        {' '}· {entry.is_email_verified ? 'email verified' : 'email unverified'}
+                      </span>
+                    </span>
+                    {entry.is_active ? (
+                      <span className="flex items-center gap-2">
+                        <input className="input max-w-[200px]" placeholder="Suspension reason"
+                          aria-label={`Suspension reason for ${entry.full_name}`}
+                          value={suspendReasons[entry.id] ?? ''}
+                          onChange={(e) => setSuspendReasons({ ...suspendReasons, [entry.id]: e.target.value })} />
+                        <button type="button" className="btn-secondary !py-1.5"
+                          disabled={!(suspendReasons[entry.id] ?? '').trim()}
+                          onClick={() => act(
+                            () => platform.setUserStatus(entry.id, false, suspendReasons[entry.id]),
+                            `${entry.full_name} suspended.`)}>
+                          Suspend
+                        </button>
+                      </span>
+                    ) : (
+                      <button type="button" className="btn-primary !py-1.5"
+                        onClick={() => act(() => platform.setUserStatus(entry.id, true), `${entry.full_name} reactivated.`)}>
+                        Reactivate
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+        </section>
+      )}
+
+      {tab === 'reports' && (
+        <section className="card space-y-4">
+          <h2 className="font-semibold">Abuse reports ({reports.data?.total ?? 0})</h2>
+          <select className="input max-w-[180px]" aria-label="Report status" value={reportStatus}
+            onChange={(e) => setReportStatus(e.target.value)}>
+            <option value="open">Open</option>
+            <option value="reviewed">Reviewed</option>
+            <option value="actioned">Actioned</option>
+            <option value="dismissed">Dismissed</option>
+            <option value="">All</option>
+          </select>
+          {reports.isLoading ? <p className="text-slate-500">Loading reports…</p>
+            : !reports.data?.items.length ? <EmptyState title="No reports here">Nothing matches this filter.</EmptyState>
+            : (
+              <ul className="divide-y divide-slate-100 text-sm">
+                {reports.data.items.map((r: any) => (
+                  <li key={r.id} className="space-y-2 py-3">
+                    <p><strong className="capitalize">{r.target_type}</strong> reported by {r.reporter_name ?? 'user'}
+                      <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold capitalize">{r.status}</span></p>
+                    <p className="text-slate-600">{r.reason}</p>
+                    {r.resolution_note && <p className="text-slate-500">Resolution: {r.resolution_note}</p>}
+                    {r.status === 'open' && (
+                      <div className="flex flex-wrap gap-2">
+                        {(['actioned', 'reviewed', 'dismissed'] as const).map((s) => (
+                          <button key={s} type="button" className="btn-secondary !py-1.5 capitalize"
+                            onClick={() => act(() => platform.decideReport(r.id, s), `Report marked ${s}; reporter notified.`)}>
+                            Mark {s}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+        </section>
+      )}
+
+      {tab === 'events' && (
+        <section className="card space-y-4">
+          <h2 className="font-semibold">Events & opportunities ({events.data?.total ?? 0})</h2>
+          <p className="text-sm text-slate-500">
+            Community listings are user-submitted. Verify only listings you have confirmed
+            are official; remove listings that break the rules.
+          </p>
+          {events.isLoading ? <p className="text-slate-500">Loading events…</p>
+            : !events.data?.items.length ? <EmptyState title="No listings yet">No events have been published.</EmptyState>
+            : (
+              <ul className="divide-y divide-slate-100 text-sm">
+                {events.data.items.map((e: any) => (
+                  <li key={e.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <span>
+                      <strong>{e.title}</strong>
+                      <span className="block text-slate-500">
+                        {e.category} · {e.verification_status} · {new Date(e.starts_at).toLocaleDateString()}
+                      </span>
+                    </span>
+                    <span className="flex gap-2">
+                      {e.verification_status !== 'official' && (
+                        <button type="button" className="btn-primary !py-1.5"
+                          onClick={() => act(() => platform.verifyEvent(e.id), 'Listing verified as official.')}>
+                          Verify official
+                        </button>
+                      )}
+                      <button type="button" className="btn-secondary !py-1.5"
+                        onClick={() => act(() => platform.removeEvent(e.id), 'Listing removed; organiser notified.')}>
+                        Remove
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+        </section>
+      )}
+
+      {tab === 'announcements' && (
+        <section className="card max-w-2xl space-y-3">
+          <h2 className="font-semibold">Publish announcement</h2>
+          <p className="text-sm text-slate-500">Delivered as an in-app notification to the selected audience.</p>
+          <input className="input" placeholder="Title" aria-label="Announcement title"
+            value={announcement.title}
+            onChange={(e) => setAnnouncement({ ...announcement, title: e.target.value })} />
+          <textarea className="input" placeholder="Message" aria-label="Announcement message" rows={4}
+            value={announcement.body}
+            onChange={(e) => setAnnouncement({ ...announcement, body: e.target.value })} />
+          <select className="input max-w-[200px]" aria-label="Audience" value={announcement.audience}
+            onChange={(e) => setAnnouncement({ ...announcement, audience: e.target.value })}>
+            <option value="all">Everyone</option>
+            <option value="students">Students</option>
+            <option value="staff">Staff</option>
+          </select>
+          <button type="button" className="btn-primary"
+            disabled={announcement.title.trim().length < 3 || announcement.body.trim().length < 3}
+            onClick={() => act(async () => {
+              await platform.createAnnouncement(announcement);
+              setAnnouncement({ title: '', body: '', audience: 'all' });
+            }, 'Announcement published.')}>
+            Publish
+          </button>
+        </section>
+      )}
+
+      {tab === 'system' && (
+        <section className="grid gap-5 xl:grid-cols-2">
+          <div className="card">
+            <h2 className="font-semibold">System & email delivery</h2>
+            {system.isLoading ? <p className="mt-2 text-slate-500">Loading…</p> : (
+              <dl className="mt-3 space-y-2 text-sm">
+                {Object.entries(system.data ?? {})
+                  .filter(([k]) => k !== 'recent_email_failures')
+                  .map(([key, value]) => (
+                    <div key={key} className="flex justify-between gap-4">
+                      <dt className="capitalize text-slate-500">{key.replaceAll('_', ' ')}</dt>
+                      <dd className="font-medium">{String(value)}</dd>
+                    </div>
+                  ))}
+              </dl>
+            )}
+            {!!system.data?.recent_email_failures?.length && (
+              <div className="mt-4">
+                <h3 className="text-sm font-semibold">Recent email failures</h3>
+                <ul className="mt-2 space-y-1 text-sm text-slate-600">
+                  {system.data.recent_email_failures.map((f: any, i: number) => (
+                    <li key={i}>{f.kind} → {f.recipient} ({f.error_type})</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
           <div className="card">
             <h2 className="font-semibold">Configuration</h2>
             <dl className="mt-3 space-y-2 text-sm">
-              {Object.entries(config ?? {}).map(([key, value]) => (
+              {Object.entries(config.data ?? {}).map(([key, value]) => (
                 <div key={key} className="flex justify-between gap-4">
                   <dt className="capitalize text-slate-500">{key.replaceAll('_', ' ')}</dt>
                   <dd className="font-medium">{String(value)}</dd>
@@ -188,21 +493,33 @@ export function AdminPage() {
               ))}
             </dl>
           </div>
-          <div className="card">
-            <h2 className="font-semibold">Recent audit activity</h2>
-            <ul className="mt-3 space-y-2 text-sm text-slate-600">
-              {(audit ?? []).slice(0, 15).map((entry: any) => (
-                <li key={entry.id} className="flex justify-between gap-3">
-                  <span>{entry.action}</span>
-                  <span className="text-slate-400">
-                    {entry.created_at ? new Date(entry.created_at).toLocaleString() : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
+
+      {tab === 'audit' && (
+        <section className="card">
+          <h2 className="font-semibold">Audit logs ({audit.data?.total ?? 0})</h2>
+          {audit.isLoading ? <p className="mt-2 text-slate-500">Loading audit logs…</p>
+            : !audit.data?.items.length ? <EmptyState title="No audit entries">No administrative activity recorded yet.</EmptyState>
+            : (
+              <ul className="mt-3 divide-y divide-slate-100 text-sm">
+                {audit.data.items.map((entry: any) => (
+                  <li key={entry.id} className="flex flex-wrap justify-between gap-3 py-2.5">
+                    <span>
+                      <strong>{entry.action}</strong>
+                      <span className="block text-slate-500">
+                        {entry.actor_name ?? 'system'} · target {entry.target ?? '—'}
+                      </span>
+                    </span>
+                    <span className="text-slate-400">
+                      {entry.created_at ? new Date(entry.created_at).toLocaleString() : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+        </section>
+      )}
     </div>
   );
 }

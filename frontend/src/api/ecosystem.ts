@@ -8,8 +8,10 @@ export interface College {
 }
 
 export interface CollegeRequest {
-  id: string; name: string; city: string | null; state: string | null;
+  id: string; name: string; university: string | null; city: string | null;
+  state: string | null; country: string | null; website_url: string | null;
   status: string; institution_id: string | null; created_at: string;
+  decision_reason: string | null; reviewed_at: string | null;
 }
 
 const qs = (params: Record<string, string | number | undefined>) => {
@@ -237,4 +239,8 @@ export const accountability = {
     upcoming_events: AppEvent[]; weekly_goals: WeeklyGoal[]; streak_days: number;
     unread_notifications: number; unread_messages: number;
   }>('/ecosystem/dashboard'),
+};
+
+export const announcements = {
+  list: () => api<Array<{ id: string; title: string; body: string; audience: string; created_at: string }>>('/announcements'),
 };

@@ -178,7 +178,43 @@ export const platform = {
   analytics: (departmentId?: string) =>
     api<Record<string, any>>(`/analytics/overview${departmentId ? `?department_id=${departmentId}` : ''}`),
   adminOverview: () => api<Record<string, number>>('/admin/overview'),
-  adminUsers: () => api<{ total: number; items: Array<Record<string, any>> }>('/admin/users?limit=50'),
-  auditLogs: () => api<Array<Record<string, any>>>('/admin/audit-logs?limit=50'),
+  adminUsers: (params: { search?: string; role?: string; limit?: number; offset?: number } = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '') q.set(k, String(v)); });
+    return api<{ total: number; items: Array<Record<string, any>> }>(`/admin/users?${q}`);
+  },
+  auditLogs: (params: { q?: string; limit?: number; offset?: number } = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '') q.set(k, String(v)); });
+    return api<{ total: number; items: Array<Record<string, any>> }>(`/admin/audit-logs?${q}`);
+  },
   adminConfig: () => api<Record<string, any>>('/admin/configuration'),
+  adminSystem: () => api<Record<string, any>>('/admin/system'),
+  adminCollegeRequests: (params: { status?: string; q?: string; limit?: number; offset?: number } = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '') q.set(k, String(v)); });
+    return api<{ total: number; items: Array<Record<string, any>> }>(`/admin/college-requests?${q}`);
+  },
+  decideCollegeRequest: (id: string, approve: boolean, reason?: string) =>
+    api(`/admin/college-requests/${id}/decide`, {
+      method: 'POST', body: JSON.stringify({ approve, reason: reason || undefined }),
+    }),
+  adminReports: (status?: string) =>
+    api<{ total: number; items: Array<Record<string, any>> }>(
+      `/admin/reports${status ? `?status=${status}` : ''}`),
+  decideReport: (id: string, status: string, note?: string) =>
+    api(`/admin/reports/${id}/decide`, {
+      method: 'POST', body: JSON.stringify({ status, note: note || undefined }),
+    }),
+  setUserStatus: (id: string, isActive: boolean, reason?: string) =>
+    api(`/admin/users/${id}/status`, {
+      method: 'PATCH', body: JSON.stringify({ is_active: isActive, reason: reason || undefined }),
+    }),
+  createAnnouncement: (body: { title: string; body: string; audience: string }) =>
+    api('/admin/announcements', { method: 'POST', body: JSON.stringify(body) }),
+  adminEvents: (verificationStatus?: string) =>
+    api<{ total: number; items: Array<Record<string, any>> }>(
+      `/admin/events${verificationStatus ? `?verification_status=${verificationStatus}` : ''}`),
+  verifyEvent: (id: string) => api(`/events/${id}/verify`, { method: 'POST', body: '{}' }),
+  removeEvent: (id: string) => api(`/admin/events/${id}`, { method: 'DELETE' }),
 };

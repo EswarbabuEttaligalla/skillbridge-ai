@@ -1,0 +1,62 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { describe, expect, it, vi } from 'vitest';
+import { AdminPage } from '../pages/AnalyticsPages';
+
+vi.mock('../context/AuthContext', () => ({
+  useAuth: () => ({
+    user: {
+      id: 'a1', email: 'admin@example.com', full_name: 'Platform Admin',
+      role: 'platform_admin', is_active: true, is_email_verified: true,
+      created_at: '2026-12-22T00:00:00Z',
+    },
+    loading: false, logout: vi.fn(),
+  }),
+}));
+vi.mock('../api/services', () => ({
+  institutionService: { list: vi.fn(async () => []), departments: vi.fn(async () => []) },
+}));
+vi.mock('../api/platform', () => ({
+  downloadFile: vi.fn(),
+  platform: {
+    analytics: vi.fn(async () => ({})),
+    adminOverview: vi.fn(async () => ({ users: 3, pending_college_requests: 1, open_reports: 0 })),
+    adminCollegeRequests: vi.fn(async () => ({
+      total: 1,
+      items: [{
+        id: 'r1', name: 'Delta Institute', city: 'Surat', state: 'Gujarat',
+        status: 'pending', requested_by_name: 'Test Student',
+        requested_by_email: 's@example.com', created_at: '2026-12-22T00:00:00Z',
+      }],
+    })),
+    decideCollegeRequest: vi.fn(async () => ({})),
+    adminUsers: vi.fn(async () => ({ total: 0, items: [] })),
+    adminReports: vi.fn(async () => ({ total: 0, items: [] })),
+    adminEvents: vi.fn(async () => ({ total: 0, items: [] })),
+    adminSystem: vi.fn(async () => ({})),
+    adminConfig: vi.fn(async () => ({})),
+    auditLogs: vi.fn(async () => ({ total: 0, items: [] })),
+  },
+}));
+
+describe('platform administration', () => {
+  it('shows college request queue with approve and reason-gated reject', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter><AdminPage /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Platform Administration')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /College requests/ }));
+    expect(await screen.findByText('Delta Institute')).toBeInTheDocument();
+    expect(screen.getAllByText(/Pending review/)[0]).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Rejection reason/), {
+      target: { value: 'Website does not match' },
+    });
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled();
+  });
+});

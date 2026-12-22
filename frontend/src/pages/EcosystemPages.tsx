@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { eco, type College } from '../api/ecosystem';
 import { EmptyState, Notice, PageHeader } from '../components/ui';
+import { profileService } from '../api/services';
 
 export function CollegePicker({ onSelect, selected }: {
   onSelect: (c: College | null) => void; selected: College | null;
@@ -65,6 +66,15 @@ export function CollegesPage() {
     queryKey: ['colleges', q], queryFn: () => eco.colleges(q),
   });
   const { data: mine } = useQuery({ queryKey: ['college-requests'], queryFn: eco.myCollegeRequests });
+  const { data: profile } = useQuery({ queryKey: ['my-profile'], queryFn: profileService.mine });
+  const verify = useMutation({
+    mutationFn: () => eco.requestVerification(),
+    onSuccess: () => {
+      setNotice('Verification requested. Your college staff will review it; you will be notified.');
+      queryClient.invalidateQueries({ queryKey: ['my-profile'] });
+    },
+    onError: (e) => setNotice(e instanceof Error ? e.message : 'Could not request verification'),
+  });
   const select = useMutation({
     mutationFn: (id: string) => eco.selectCollege(id),
     onSuccess: () => {
@@ -88,6 +98,29 @@ export function CollegesPage() {
       <PageHeader title="Colleges"
         subtitle="Find your college, explore its student community, or request a missing college. Selecting a college does not verify your affiliation." />
       {notice && <Notice>{notice}</Notice>}
+      {profile?.institution_name && (
+        <section className="card flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm">
+            Your college: <strong>{profile.institution_name}</strong>
+            <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold capitalize">
+              {profile.affiliation_status ?? 'selected'}
+            </span>
+            {profile.affiliation_status !== 'verified' && (
+              <span className="block text-slate-500">
+                Selecting a college does not verify your affiliation. Request verification
+                or enter your college join code.
+              </span>
+            )}
+          </p>
+          {profile.affiliation_status === 'selected' && (
+            <button type="button" className="btn-primary !py-1.5" disabled={verify.isPending}
+              onClick={() => verify.mutate()}>Request verification</button>
+          )}
+          {profile.affiliation_status === 'pending' && (
+            <span className="text-sm text-slate-500">Verification pending review by your college.</span>
+          )}
+        </section>
+      )}
       <input className="input max-w-xl" placeholder="Search by college, university or city…"
         aria-label="Search colleges" value={q} onChange={(e) => setQ(e.target.value)} />
       {isLoading ? <p className="text-slate-500">Loading colleges…</p>
@@ -115,7 +148,11 @@ export function CollegesPage() {
         )}
       <section className="card max-w-2xl space-y-3">
         <h2 className="font-semibold">Can't find your college?</h2>
-        <p className="text-sm text-slate-500">Request it here. A platform admin reviews every request before it appears in the directory.</p>
+        <p className="text-sm text-slate-500">
+          Request it here. Requests are reviewed by the SkillBridge AI Platform
+          Administration team before the college appears in the directory.
+          Submitting a request does not verify your college affiliation.
+        </p>
         <div className="grid gap-3 sm:grid-cols-2">
           {([['name', 'College name *'], ['university', 'University affiliation'], ['city', 'City'],
             ['state', 'State'], ['country', 'Country'], ['website_url', 'College website']] as const).map(([k, label]) => (
@@ -128,9 +165,27 @@ export function CollegesPage() {
         <button type="button" className="btn-primary" disabled={form.name.trim().length < 3 || request.isPending}
           onClick={() => request.mutate()}>Request college</button>
         {mine && mine.length > 0 && (
-          <ul className="text-sm text-slate-600">
-            {mine.map((r) => <li key={r.id}>{r.name} — <strong>{r.status}</strong></li>)}
-          </ul>
+          <div>
+            <h3 className="text-sm font-semibold">Your college requests</h3>
+            <ul className="mt-2 space-y-2 text-sm text-slate-600">
+              {mine.map((r) => (
+                <li key={r.id} className="rounded-xl bg-slate-50 px-3 py-2">
+                  <strong>{r.name}</strong>
+                  <span className="ml-2 rounded-full bg-white px-2 py-0.5 text-xs font-semibold capitalize">
+                    {r.status === 'pending' ? 'Pending review' : r.status}
+                  </span>
+                  <span className="block text-xs text-slate-500">
+                    Submitted {new Date(r.created_at).toLocaleDateString()}
+                    {r.status === 'pending' && ' · reviewed by the Platform Administration team'}
+                    {r.reviewed_at && ` · reviewed ${new Date(r.reviewed_at).toLocaleDateString()}`}
+                  </span>
+                  {r.decision_reason && (
+                    <span className="block">Reason: {r.decision_reason}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </section>
     </div>
@@ -171,7 +226,6 @@ export function CollegeDetailPage() {
 
 import { useSearchParams } from 'react-router-dom';
 import { discover, type PublicStudent } from '../api/ecosystem';
-import { profileService } from '../api/services';
 import type { StudentProfile } from '../types';
 
 export function StudentCard({ s }: { s: PublicStudent }) {

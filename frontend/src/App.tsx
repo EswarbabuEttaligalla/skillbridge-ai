@@ -78,7 +78,7 @@ export default function App() {
         <Route path="discover" element={<Protected roles={['student']}><DiscoverPage /></Protected>} />
         <Route path="students/:userId/public" element={<Protected roles={['student']}><PublicProfilePage /></Protected>} />
         <Route path="connections" element={<Protected roles={['student']}><ConnectionsPage /></Protected>} />
-        <Route path="notifications" element={<Protected roles={['student']}><NotificationsPage /></Protected>} />
+        <Route path="notifications" element={<NotificationsPage />} />
         <Route path="collab-projects" element={<Protected roles={['student']}><CollabProjectsPage /></Protected>} />
         <Route path="collab-projects/:projectId" element={<Protected roles={['student']}><CollabProjectDetailPage /></Protected>} />
         <Route path="communities" element={<Protected roles={['student']}><CommunitiesPage /></Protected>} />
