@@ -372,3 +372,38 @@ def test_direct_messaging_requires_connection(client):
     assert len(history["messages"]) == 1
     # Reading clears unread.
     assert client.get("/api/v1/messages/conversations", headers=hb).json()["unread"] == 0
+
+
+def test_accountability_goals_activity_dashboard(client):
+    a = register_student(client, email="acc-a@example.com", name="Acc A")
+    ha = auth_headers(a)
+    goal = client.post(
+        "/api/v1/accountability/goals",
+        headers=ha,
+        json={"title": "Solve 25 DSA problems", "category": "dsa", "target_count": 25, "is_shared": True},
+    )
+    assert goal.status_code == 201, goal.text
+    gid = goal.json()["id"]
+    assert (
+        client.post(
+            f"/api/v1/accountability/goals/{gid}/progress", headers=ha, json={"increment": 10}
+        ).json()["progress_count"]
+        == 10
+    )
+    assert (
+        client.post(
+            "/api/v1/accountability/activity",
+            headers=ha,
+            json={"kind": "dsa", "note": "10 problems", "minutes": 120},
+        ).status_code
+        == 201
+    )
+    summary = client.get("/api/v1/accountability/summary", headers=ha).json()
+    assert summary["streak_days"] == 1
+    assert summary["minutes_last_7_days"] == 120
+    assert summary["dsa_sessions_last_7_days"] == 1
+    dash = client.get("/api/v1/ecosystem/dashboard", headers=ha)
+    assert dash.status_code == 200, dash.text
+    body = dash.json()
+    assert body["weekly_goals"] and body["communities"]
+    assert "unread_messages" in body and "recommended_projects" in body

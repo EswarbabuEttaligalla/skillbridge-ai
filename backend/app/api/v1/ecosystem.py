@@ -2355,3 +2355,206 @@ def send_message(
     db.commit()
     db.refresh(m)
     return {"id": m.id, "body": m.body, "created_at": m.created_at}
+
+
+# ------------------------------------------------------------- accountability
+from app.models.ecosystem import ActivityEntry, WeeklyGoal  # noqa: E402
+
+
+def _week_start(dt: datetime) -> datetime:
+    monday = dt - timedelta(days=dt.weekday())
+    return monday.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+class GoalIn(BaseModel):
+    title: str = Field(min_length=3, max_length=240)
+    category: str = Field(
+        default="learning",
+        pattern="^(learning|dsa|project|interview|skill|other)$",
+    )
+    target_count: int = Field(default=1, ge=1, le=1000)
+    is_shared: bool = False
+
+
+def goal_out(g: WeeklyGoal) -> dict:
+    return {
+        "id": g.id,
+        "title": g.title,
+        "category": g.category,
+        "target_count": g.target_count,
+        "progress_count": g.progress_count,
+        "week_start": g.week_start,
+        "is_shared": g.is_shared,
+        "completed": g.progress_count >= g.target_count,
+    }
+
+
+@router.get("/accountability/goals")
+def list_goals(user: User = Depends(student_only), db: Session = Depends(get_db)):
+    ws = _week_start(datetime.now(UTC))
+    rows = db.scalars(
+        select(WeeklyGoal)
+        .where(WeeklyGoal.user_id == user.id, WeeklyGoal.week_start >= ws - timedelta(days=7))
+        .order_by(WeeklyGoal.created_at.desc())
+    )
+    return [goal_out(g) for g in rows]
+
+
+@router.post("/accountability/goals", status_code=status.HTTP_201_CREATED)
+def create_goal(payload: GoalIn, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    g = WeeklyGoal(user_id=user.id, week_start=_week_start(datetime.now(UTC)), **payload.model_dump())
+    db.add(g)
+    db.commit()
+    db.refresh(g)
+    return goal_out(g)
+
+
+class GoalProgressIn(BaseModel):
+    increment: int = Field(default=1, ge=1, le=100)
+
+
+@router.post("/accountability/goals/{goal_id}/progress")
+def goal_progress(
+    goal_id: uuid.UUID,
+    payload: GoalProgressIn,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    g = db.get(WeeklyGoal, goal_id)
+    if not g or g.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Goal not found")
+    g.progress_count = min(g.target_count, g.progress_count + payload.increment)
+    db.commit()
+    return goal_out(g)
+
+
+@router.delete("/accountability/goals/{goal_id}")
+def delete_goal(goal_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    g = db.get(WeeklyGoal, goal_id)
+    if not g or g.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Goal not found")
+    db.delete(g)
+    db.commit()
+    return {"deleted": True}
+
+
+class ActivityIn(BaseModel):
+    kind: str = Field(pattern="^(dsa|learning|project|interview|assessment|community|other)$")
+    note: str = Field(default="", max_length=300)
+    minutes: int = Field(default=0, ge=0, le=1440)
+
+
+@router.post("/accountability/activity", status_code=status.HTTP_201_CREATED)
+def log_activity(payload: ActivityIn, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    entry = ActivityEntry(user_id=user.id, activity_date=datetime.now(UTC), **payload.model_dump())
+    db.add(entry)
+    db.commit()
+    return {"id": entry.id}
+
+
+@router.get("/accountability/summary")
+def accountability_summary(user: User = Depends(student_only), db: Session = Depends(get_db)):
+    now = datetime.now(UTC)
+    entries = list(
+        db.scalars(
+            select(ActivityEntry)
+            .where(
+                ActivityEntry.user_id == user.id,
+                ActivityEntry.activity_date >= now - timedelta(days=60),
+            )
+            .order_by(ActivityEntry.activity_date.desc())
+        )
+    )
+    days = {
+        (e.activity_date if e.activity_date.tzinfo else e.activity_date.replace(tzinfo=UTC)).date()
+        for e in entries
+    }
+    streak = 0
+    cursor = now.date()
+    if cursor not in days:
+        cursor -= timedelta(days=1)
+    while cursor in days:
+        streak += 1
+        cursor -= timedelta(days=1)
+    ws = _week_start(now)
+    goals = list(
+        db.scalars(select(WeeklyGoal).where(WeeklyGoal.user_id == user.id, WeeklyGoal.week_start >= ws))
+    )
+    # Accountability partners = connections with shared goals visible.
+    partners = []
+    for item in list_connections(box="accepted", user=user, db=db):
+        partner_id = item["student"]["user_id"]
+        shared = db.scalars(
+            select(WeeklyGoal).where(
+                WeeklyGoal.user_id == partner_id,
+                WeeklyGoal.is_shared.is_(True),
+                WeeklyGoal.week_start >= ws,
+            )
+        )
+        partners.append({"student": item["student"], "shared_goals": [goal_out(g) for g in shared]})
+    return {
+        "streak_days": streak,
+        "active_days_last_60": len(days),
+        "minutes_last_7_days": sum(
+            e.minutes
+            for e in entries
+            if (e.activity_date if e.activity_date.tzinfo else e.activity_date.replace(tzinfo=UTC))
+            >= now - timedelta(days=7)
+        ),
+        "dsa_sessions_last_7_days": sum(
+            1
+            for e in entries
+            if e.kind == "dsa"
+            and (e.activity_date if e.activity_date.tzinfo else e.activity_date.replace(tzinfo=UTC))
+            >= now - timedelta(days=7)
+        ),
+        "goals": [goal_out(g) for g in goals],
+        "goals_completed": sum(1 for g in goals if g.progress_count >= g.target_count),
+        "recent_activity": [
+            {"kind": e.kind, "note": e.note, "minutes": e.minutes, "date": e.activity_date}
+            for e in entries[:10]
+        ],
+        "partners": partners,
+    }
+
+
+@router.get("/ecosystem/dashboard")
+def ecosystem_dashboard(user: User = Depends(student_only), db: Session = Depends(get_db)):
+    """One call for the student dashboard ecosystem widgets."""
+    pending = list_connections(box="incoming", user=user, db=db)
+    summary = accountability_summary(user=user, db=db)
+    upcoming = list_events(
+        q="",
+        category=None,
+        mode=None,
+        location=None,
+        upcoming_only=True,
+        saved_only=False,
+        user=user,
+        db=db,
+    )[:5]
+    projects = list_collab_projects(
+        q="", technology=None, role=None, status_filter="open", mine=False, user=user, db=db
+    )[:5]
+    ensure_seed_communities(db)
+    communities = list_communities(q="", user=user, db=db)[:6]
+    unread_notifications = (
+        db.scalar(
+            select(func.count())
+            .select_from(Notification)
+            .where(Notification.user_id == user.id, Notification.is_read.is_(False))
+        )
+        or 0
+    )
+    unread_messages = list_conversations(user=user, db=db)["unread"]
+    return {
+        "pending_connections": pending[:5],
+        "recommended_students": recommended_students(limit=5, viewer=user, db=db),
+        "recommended_projects": projects,
+        "communities": communities,
+        "upcoming_events": upcoming,
+        "weekly_goals": summary["goals"],
+        "streak_days": summary["streak_days"],
+        "unread_notifications": unread_notifications,
+        "unread_messages": unread_messages,
+    }

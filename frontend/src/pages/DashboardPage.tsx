@@ -6,7 +6,7 @@ import { profileService, studentService } from '../api/services';
 import { platform } from '../api/platform';
 import { Notice, PageHeader } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { CollegePicker } from './EcosystemPages';
+import { CollegePicker, EcosystemDashboardWidgets } from './EcosystemPages';
 import { eco, type College } from '../api/ecosystem';
 
 
@@ -115,6 +115,7 @@ function StudentDashboard() {
           </div>        )}
       </section>
 
+      <EcosystemDashboardWidgets />
       <section className="card">
         <h2 className="font-semibold">Your next steps</h2>
         {nextSteps.length ? (

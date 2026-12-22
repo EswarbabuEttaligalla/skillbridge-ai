@@ -437,3 +437,12 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   Migration `c1e5a008`.
 - Tests: messaging backend test passed; Ruff clean; frontend typecheck
   clean, 5 tests passed.
+
+## Ecosystem Phase 9 — career accountability & dashboard
+- Weekly goals with progress/shared flags, daily activity log (DSA
+  tracker included), streaks, minutes/DSA weekly totals, accountability
+  partners (connections' shared goals), ecosystem dashboard aggregate
+  endpoint + dashboard widgets (requests, recommended students/projects,
+  communities, events, goals, unread counts). Migration `c1e5a009`.
+- Tests: accountability/dashboard backend test passed; Ruff clean;
+  frontend typecheck clean, 5 tests passed, production build passed.

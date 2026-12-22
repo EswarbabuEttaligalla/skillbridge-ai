@@ -1400,3 +1400,207 @@ export function ConversationPage() {
     </div>
   );
 }
+
+import { accountability } from '../api/ecosystem';
+
+export function AccountabilityPage() {
+  const queryClient = useQueryClient();
+  const [goal, setGoal] = useState({ title: '', category: 'dsa', target_count: '10', is_shared: false });
+  const [activity, setActivity] = useState({ kind: 'dsa', note: '', minutes: '60' });
+  const { data, isLoading } = useQuery({
+    queryKey: ['accountability'], queryFn: accountability.summary,
+  });
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['accountability'] });
+    queryClient.invalidateQueries({ queryKey: ['eco-dashboard'] });
+  };
+  if (isLoading || !data) return <p className="text-slate-500">Loading your progress…</p>;
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Career Accountability"
+        subtitle="Weekly goals, daily activity, DSA practice and accountability partners — built on your real activity, never invented scores." />
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {[['Learning streak', `${data.streak_days} day${data.streak_days === 1 ? '' : 's'}`],
+          ['Minutes this week', String(data.minutes_last_7_days)],
+          ['DSA sessions this week', String(data.dsa_sessions_last_7_days)],
+          ['Goals completed', String(data.goals_completed)]].map(([label, value]) => (
+          <div key={label} className="card">
+            <p className="text-sm text-slate-500">{label}</p>
+            <p className="mt-1 text-3xl font-bold">{value}</p>
+          </div>
+        ))}
+      </section>
+      <section className="card max-w-3xl space-y-3">
+        <h2 className="font-semibold">This week's goals</h2>
+        {!data.goals.length && <p className="text-sm text-slate-500">No goals yet — set your first weekly goal below.</p>}
+        {data.goals.map((g) => (
+          <div key={g.id} className="space-y-1">
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span>{g.completed ? '✅ ' : ''}{g.title}
+                <span className="text-slate-400"> · {g.category}{g.is_shared ? ' · shared with partners' : ''}</span></span>
+              <span className="flex items-center gap-2">
+                <strong>{g.progress_count}/{g.target_count}</strong>
+                {!g.completed && (
+                  <button type="button" className="btn-secondary !px-2 !py-0.5"
+                    onClick={async () => { await accountability.progress(g.id); refresh(); }}>+1</button>
+                )}
+                <button type="button" className="text-red-500" aria-label={`Delete ${g.title}`}
+                  onClick={async () => { await accountability.deleteGoal(g.id); refresh(); }}>✕</button>
+              </span>
+            </div>
+            <div className="h-2 rounded-full bg-slate-100">
+              <div className="h-2 rounded-full bg-teal-500"
+                style={{ width: `${Math.min(100, (g.progress_count / g.target_count) * 100)}%` }} />
+            </div>
+          </div>
+        ))}
+        <div className="grid gap-3 pt-2 sm:grid-cols-4">
+          <input className="input sm:col-span-2" placeholder="New goal (e.g. Solve 25 DSA problems)"
+            aria-label="Goal title" value={goal.title}
+            onChange={(e) => setGoal({ ...goal, title: e.target.value })} />
+          <select className="input" aria-label="Goal category" value={goal.category}
+            onChange={(e) => setGoal({ ...goal, category: e.target.value })}>
+            <option value="dsa">DSA</option><option value="learning">Learning</option>
+            <option value="project">Project</option><option value="interview">Interview prep</option>
+            <option value="skill">Skill</option><option value="other">Other</option>
+          </select>
+          <input className="input" type="number" aria-label="Target count" value={goal.target_count}
+            onChange={(e) => setGoal({ ...goal, target_count: e.target.value })} />
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={goal.is_shared}
+            onChange={(e) => setGoal({ ...goal, is_shared: e.target.checked })} />
+          Share with accountability partners (your connections)
+        </label>
+        <button type="button" className="btn-primary" disabled={goal.title.trim().length < 3}
+          onClick={async () => {
+            await accountability.createGoal({ ...goal, target_count: Number(goal.target_count) || 1 });
+            setGoal({ title: '', category: 'dsa', target_count: '10', is_shared: false });
+            refresh();
+          }}>Add goal</button>
+      </section>
+      <section className="card max-w-3xl space-y-3">
+        <h2 className="font-semibold">Log today's activity</h2>
+        <div className="grid gap-3 sm:grid-cols-4">
+          <select className="input" aria-label="Activity type" value={activity.kind}
+            onChange={(e) => setActivity({ ...activity, kind: e.target.value })}>
+            <option value="dsa">DSA practice</option><option value="learning">Learning</option>
+            <option value="project">Project work</option><option value="interview">Interview prep</option>
+            <option value="assessment">Assessment</option><option value="community">Community</option>
+          </select>
+          <input className="input sm:col-span-2" placeholder="What did you do?" aria-label="Activity note"
+            value={activity.note} onChange={(e) => setActivity({ ...activity, note: e.target.value })} />
+          <input className="input" type="number" aria-label="Minutes" value={activity.minutes}
+            onChange={(e) => setActivity({ ...activity, minutes: e.target.value })} />
+        </div>
+        <button type="button" className="btn-primary"
+          onClick={async () => {
+            await accountability.logActivity(activity.kind, activity.note, Number(activity.minutes) || 0);
+            setActivity({ ...activity, note: '' });
+            refresh();
+          }}>Log activity</button>
+        {data.recent_activity.length > 0 && (
+          <ul className="text-sm text-slate-600">
+            {data.recent_activity.map((a, i) => (
+              <li key={i}>{new Date(a.date).toLocaleDateString()} · {a.kind} · {a.minutes} min{a.note ? ` — ${a.note}` : ''}</li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {data.partners.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="font-semibold">Accountability partners</h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {data.partners.map((p) => (
+              <div key={p.student.user_id} className="card space-y-2">
+                <Link className="font-semibold text-indigo-700" to={`/students/${p.student.user_id}/public`}>
+                  {p.student.name}</Link>
+                {p.shared_goals.length
+                  ? p.shared_goals.map((g) => (
+                    <p key={g.id} className="text-sm text-slate-600">
+                      {g.completed ? '✅ ' : ''}{g.title} — {g.progress_count}/{g.target_count}</p>
+                  ))
+                  : <p className="text-sm text-slate-400">No shared goals this week.</p>}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function EcosystemDashboardWidgets() {
+  const { data } = useQuery({ queryKey: ['eco-dashboard'], queryFn: accountability.dashboard });
+  if (!data) return null;
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-bold">Your student ecosystem</h2>
+        <p className="text-sm text-slate-500">
+          🔥 {data.streak_days}-day streak · {data.unread_messages} unread messages ·{' '}
+          {data.unread_notifications} notifications
+        </p>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="card space-y-2">
+          <h3 className="font-semibold">Connection requests</h3>
+          {data.pending_connections.length
+            ? data.pending_connections.map((c) => (
+              <p key={c.connection_id} className="text-sm">
+                <Link className="font-medium text-indigo-600" to={`/students/${c.student.user_id}/public`}>
+                  {c.student.name}</Link> wants to connect</p>
+            ))
+            : <p className="text-sm text-slate-500">No pending requests.</p>}
+          <Link className="text-sm font-semibold text-indigo-600" to="/connections">My network →</Link>
+        </div>
+        <div className="card space-y-2">
+          <h3 className="font-semibold">Recommended students</h3>
+          {data.recommended_students.slice(0, 3).map((s) => (
+            <p key={s.user_id} className="text-sm">
+              <Link className="font-medium text-indigo-600" to={`/students/${s.user_id}/public`}>{s.name}</Link>
+              {s.college ? <span className="text-slate-400"> · {s.college}</span> : null}</p>
+          ))}
+          <Link className="text-sm font-semibold text-indigo-600" to="/discover">Discover students →</Link>
+        </div>
+        <div className="card space-y-2">
+          <h3 className="font-semibold">Projects recruiting</h3>
+          {data.recommended_projects.slice(0, 3).map((p) => (
+            <p key={p.id} className="text-sm">
+              <Link className="font-medium text-indigo-600" to={`/collab-projects/${p.id}`}>{p.title}</Link>
+              <span className="text-slate-400"> · {p.roles_needed.join(', ')}</span></p>
+          ))}
+          {!data.recommended_projects.length && <p className="text-sm text-slate-500">No open projects yet.</p>}
+          <Link className="text-sm font-semibold text-indigo-600" to="/collab-projects">Project marketplace →</Link>
+        </div>
+        <div className="card space-y-2">
+          <h3 className="font-semibold">Upcoming events</h3>
+          {data.upcoming_events.slice(0, 3).map((e) => (
+            <p key={e.id} className="text-sm">
+              <Link className="font-medium text-indigo-600" to={`/events/${e.id}`}>{e.title}</Link>
+              <span className="text-slate-400"> · {new Date(e.starts_at).toLocaleDateString()}</span></p>
+          ))}
+          {!data.upcoming_events.length && <p className="text-sm text-slate-500">No upcoming events listed.</p>}
+          <Link className="text-sm font-semibold text-indigo-600" to="/events">Events & opportunities →</Link>
+        </div>
+        <div className="card space-y-2">
+          <h3 className="font-semibold">Weekly goals</h3>
+          {data.weekly_goals.slice(0, 3).map((g) => (
+            <p key={g.id} className="text-sm">{g.completed ? '✅ ' : ''}{g.title} — {g.progress_count}/{g.target_count}</p>
+          ))}
+          {!data.weekly_goals.length && <p className="text-sm text-slate-500">Set your first weekly goal.</p>}
+          <Link className="text-sm font-semibold text-indigo-600" to="/accountability">Accountability →</Link>
+        </div>
+        <div className="card space-y-2">
+          <h3 className="font-semibold">Communities</h3>
+          {data.communities.slice(0, 4).map((c) => (
+            <p key={c.id} className="text-sm">
+              <Link className="font-medium text-indigo-600" to={`/communities/${c.id}`}>{c.name}</Link>
+              <span className="text-slate-400"> · {c.member_count} members</span></p>
+          ))}
+          <Link className="text-sm font-semibold text-indigo-600" to="/communities">All communities →</Link>
+        </div>
+      </div>
+    </section>
+  );
+}

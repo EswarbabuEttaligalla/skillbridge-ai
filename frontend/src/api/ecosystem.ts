@@ -210,3 +210,31 @@ export const messaging = {
   send: (id: string, body: string) =>
     api(`/messages/${id}`, { method: 'POST', body: JSON.stringify({ body }) }),
 };
+
+export interface WeeklyGoal {
+  id: string; title: string; category: string; target_count: number;
+  progress_count: number; is_shared: boolean; completed: boolean;
+}
+
+export const accountability = {
+  summary: () => api<{
+    streak_days: number; minutes_last_7_days: number; dsa_sessions_last_7_days: number;
+    goals: WeeklyGoal[]; goals_completed: number;
+    recent_activity: { kind: string; note: string; minutes: number; date: string }[];
+    partners: { student: PublicStudent; shared_goals: WeeklyGoal[] }[];
+  }>('/accountability/summary'),
+  createGoal: (body: Record<string, unknown>) =>
+    api<WeeklyGoal>('/accountability/goals', { method: 'POST', body: JSON.stringify(body) }),
+  progress: (id: string, increment = 1) =>
+    api<WeeklyGoal>(`/accountability/goals/${id}/progress`,
+      { method: 'POST', body: JSON.stringify({ increment }) }),
+  deleteGoal: (id: string) => api(`/accountability/goals/${id}`, { method: 'DELETE' }),
+  logActivity: (kind: string, note: string, minutes: number) =>
+    api('/accountability/activity', { method: 'POST', body: JSON.stringify({ kind, note, minutes }) }),
+  dashboard: () => api<{
+    pending_connections: ConnectionItem[]; recommended_students: PublicStudent[];
+    recommended_projects: CollabProject[]; communities: Community[];
+    upcoming_events: AppEvent[]; weekly_goals: WeeklyGoal[]; streak_days: number;
+    unread_notifications: number; unread_messages: number;
+  }>('/ecosystem/dashboard'),
+};
