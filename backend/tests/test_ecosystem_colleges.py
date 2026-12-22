@@ -270,3 +270,52 @@ def test_communities_posts_comments_votes(client):
         f"/api/v1/communities/{dsa['id']}/posts", headers=ha, params={"sort": "trending", "tag": "dp"}
     ).json()
     assert trending and trending[0]["id"] == pid
+
+
+def test_study_groups_and_peer_partners(client):
+    a = register_student(client, email="study-a@example.com", name="Study A")
+    b = register_student(client, email="study-b@example.com", name="Study B")
+    ha, hb = auth_headers(a), auth_headers(b)
+    client.put(
+        "/api/v1/students/me/profile",
+        headers=hb,
+        json={"learning_interests": ["DSA"], "availability": "DSA practice partner"},
+    )
+    partners = client.get("/api/v1/peer-partners", headers=ha, params={"topic": "DSA"}).json()
+    assert any(p["name"] == "Study B" for p in partners)
+    g = client.post(
+        "/api/v1/study-groups",
+        headers=ha,
+        json={
+            "name": "DSA Daily Grind",
+            "topic": "DSA",
+            "goal": "150 problems by placements",
+            "weekly_target": "25 problems/week",
+            "resources": ["https://example.com/sheet"],
+        },
+    )
+    assert g.status_code == 201, g.text
+    gid = g.json()["id"]
+    assert client.post(f"/api/v1/study-groups/{gid}/join", headers=hb, json={}).json()["is_member"]
+    assert (
+        client.post(
+            f"/api/v1/study-groups/{gid}/checkins",
+            headers=hb,
+            json={"note": "Solved 5 DP problems", "minutes": 90},
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/v1/study-groups/{gid}/sessions",
+            headers=ha,
+            json={
+                "kind": "mock_interview",
+                "title": "Sunday mock interviews",
+                "scheduled_at": "2027-01-03T10:00:00Z",
+            },
+        ).status_code
+        == 201
+    )
+    detail = client.get(f"/api/v1/study-groups/{gid}", headers=hb).json()
+    assert detail["total_minutes"] == 90 and len(detail["sessions"]) == 1

@@ -560,7 +560,21 @@ def recommended_students(
     my_roles = set(mine["target_roles"]) if mine else set()
     my_interests = {i.lower() for i in (mine["learning_interests"] if mine else [])}
     my_skills = {s["name"].lower() for s in (mine["skills"] if mine else [])}
-    result = discover_students(limit=60, viewer=viewer, db=db)
+    result = discover_students(
+        q="",
+        college_id=None,
+        city=None,
+        skill=None,
+        department=None,
+        graduation_year=None,
+        career_interest=None,
+        target_role=None,
+        has_projects=False,
+        limit=60,
+        offset=0,
+        viewer=viewer,
+        db=db,
+    )
     scored = []
     for item in result["items"]:
         shared = []
@@ -1716,3 +1730,284 @@ def moderate_post(post_id: uuid.UUID, user: User = Depends(get_current_user), db
     svc.audit(db, user.id, "community.post_remove", str(p.id))
     db.commit()
     return {"removed": True}
+
+
+# -------------------------------------------------------------- study groups
+from app.models.ecosystem import StudyCheckin, StudyGroup, StudyGroupMember, StudySession  # noqa: E402
+
+
+class StudyGroupIn(BaseModel):
+    name: str = Field(min_length=3, max_length=180)
+    topic: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=2000)
+    goal: str = Field(default="", max_length=1000)
+    weekly_target: str = Field(default="", max_length=240)
+    resources: list[str] = Field(default_factory=list, max_length=20)
+    is_public: bool = True
+
+
+def group_out(db: Session, viewer: User, g: StudyGroup, detail: bool = False) -> dict:
+    member = db.scalar(
+        select(StudyGroupMember).where(
+            StudyGroupMember.group_id == g.id, StudyGroupMember.user_id == viewer.id
+        )
+    )
+    data = {
+        "id": g.id,
+        "name": g.name,
+        "topic": g.topic,
+        "description": g.description,
+        "goal": g.goal,
+        "weekly_target": g.weekly_target,
+        "resources": g.resources or [],
+        "is_public": g.is_public,
+        "owner": public_profile(db, viewer, db.get(User, g.owner_id)) if db.get(User, g.owner_id) else None,
+        "member_count": db.scalar(
+            select(func.count()).select_from(StudyGroupMember).where(StudyGroupMember.group_id == g.id)
+        )
+        or 0,
+        "is_member": bool(member),
+        "is_owner": g.owner_id == viewer.id,
+    }
+    if detail:
+        data["members"] = [
+            {
+                "role": m.role,
+                "student": public_profile(db, viewer, db.get(User, m.user_id))
+                if db.get(User, m.user_id)
+                else None,
+            }
+            for m in db.scalars(select(StudyGroupMember).where(StudyGroupMember.group_id == g.id))
+        ]
+        checkins = list(
+            db.scalars(
+                select(StudyCheckin)
+                .where(StudyCheckin.group_id == g.id)
+                .order_by(StudyCheckin.created_at.desc())
+                .limit(50)
+            )
+        )
+        data["checkins"] = [
+            {
+                "id": c.id,
+                "user_id": c.user_id,
+                "author_name": db.get(User, c.user_id).full_name if db.get(User, c.user_id) else "",
+                "note": c.note,
+                "minutes": c.minutes,
+                "created_at": c.created_at,
+            }
+            for c in checkins
+        ]
+        data["total_minutes"] = sum(c.minutes for c in checkins)
+        data["sessions"] = [
+            {
+                "id": s.id,
+                "kind": s.kind,
+                "title": s.title,
+                "scheduled_at": s.scheduled_at,
+                "meeting_url": s.meeting_url,
+            }
+            for s in db.scalars(
+                select(StudySession).where(StudySession.group_id == g.id).order_by(StudySession.scheduled_at)
+            )
+        ]
+    return data
+
+
+@router.get("/study-groups")
+def list_study_groups(
+    q: str = Query(default="", max_length=120),
+    topic: str | None = Query(default=None, max_length=80),
+    mine: bool = False,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    stmt = select(StudyGroup)
+    if mine:
+        ids = select(StudyGroupMember.group_id).where(StudyGroupMember.user_id == user.id)
+        stmt = stmt.where(or_(StudyGroup.owner_id == user.id, StudyGroup.id.in_(ids)))
+    else:
+        stmt = stmt.where(StudyGroup.is_public.is_(True))
+    if topic:
+        stmt = stmt.where(StudyGroup.topic.ilike(f"%{topic}%"))
+    if q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(or_(StudyGroup.name.ilike(like), StudyGroup.description.ilike(like)))
+    rows = db.scalars(stmt.order_by(StudyGroup.created_at.desc()).limit(100))
+    return [group_out(db, user, g) for g in rows if not is_blocked(db, user.id, g.owner_id)]
+
+
+@router.post("/study-groups", status_code=status.HTTP_201_CREATED)
+def create_study_group(
+    payload: StudyGroupIn, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    g = StudyGroup(owner_id=user.id, **payload.model_dump())
+    db.add(g)
+    db.flush()
+    db.add(StudyGroupMember(group_id=g.id, user_id=user.id, role="admin"))
+    db.commit()
+    db.refresh(g)
+    return group_out(db, user, g, detail=True)
+
+
+@router.get("/study-groups/{group_id}")
+def study_group_detail(
+    group_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    g = db.get(StudyGroup, group_id)
+    if not g:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Study group not found")
+    data = group_out(db, user, g, detail=True)
+    if not g.is_public and not data["is_member"]:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Study group not found")
+    return data
+
+
+@router.post("/study-groups/{group_id}/join")
+def join_study_group(group_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    g = db.get(StudyGroup, group_id)
+    if not g or not g.is_public:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Study group not found")
+    if not db.scalar(
+        select(StudyGroupMember).where(StudyGroupMember.group_id == g.id, StudyGroupMember.user_id == user.id)
+    ):
+        db.add(StudyGroupMember(group_id=g.id, user_id=user.id))
+        notify(
+            db,
+            g.owner_id,
+            "study_group",
+            "New study group member",
+            f"{user.full_name} joined '{g.name}'.",
+            f"/study-groups/{g.id}",
+        )
+        db.commit()
+    return group_out(db, user, g, detail=True)
+
+
+@router.post("/study-groups/{group_id}/leave")
+def leave_study_group(group_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    row = db.scalar(
+        select(StudyGroupMember).where(
+            StudyGroupMember.group_id == group_id, StudyGroupMember.user_id == user.id
+        )
+    )
+    if row:
+        db.delete(row)
+        db.commit()
+    return {"left": True}
+
+
+class InviteIn(BaseModel):
+    user_id: uuid.UUID
+
+
+@router.post("/study-groups/{group_id}/invite")
+def invite_to_group(
+    group_id: uuid.UUID, payload: InviteIn, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    g = db.get(StudyGroup, group_id)
+    if not g or not db.scalar(
+        select(StudyGroupMember).where(StudyGroupMember.group_id == g.id, StudyGroupMember.user_id == user.id)
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only members can invite")
+    if not are_connected(db, user.id, payload.user_id):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "You can invite your connections")
+    notify(
+        db,
+        payload.user_id,
+        "study_group",
+        "Study group invitation",
+        f"{user.full_name} invited you to '{g.name}'.",
+        f"/study-groups/{g.id}",
+    )
+    db.commit()
+    return {"invited": True}
+
+
+class CheckinIn(BaseModel):
+    note: str = Field(min_length=2, max_length=1000)
+    minutes: int = Field(default=0, ge=0, le=1440)
+
+
+@router.post("/study-groups/{group_id}/checkins", status_code=status.HTTP_201_CREATED)
+def group_checkin(
+    group_id: uuid.UUID, payload: CheckinIn, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    g = db.get(StudyGroup, group_id)
+    if not g or not db.scalar(
+        select(StudyGroupMember).where(StudyGroupMember.group_id == g.id, StudyGroupMember.user_id == user.id)
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Join this group to check in")
+    c = StudyCheckin(group_id=g.id, user_id=user.id, **payload.model_dump())
+    db.add(c)
+    db.commit()
+    return {"id": c.id}
+
+
+class SessionIn(BaseModel):
+    kind: str = Field(default="study", pattern="^(study|mock_interview|coding_practice|mentorship)$")
+    title: str = Field(min_length=3, max_length=200)
+    scheduled_at: datetime
+    meeting_url: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/study-groups/{group_id}/sessions", status_code=status.HTTP_201_CREATED)
+def create_session(
+    group_id: uuid.UUID, payload: SessionIn, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    g = db.get(StudyGroup, group_id)
+    if not g or not db.scalar(
+        select(StudyGroupMember).where(StudyGroupMember.group_id == g.id, StudyGroupMember.user_id == user.id)
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Join this group to schedule sessions")
+    s = StudySession(group_id=g.id, created_by=user.id, **payload.model_dump())
+    db.add(s)
+    for m in db.scalars(select(StudyGroupMember).where(StudyGroupMember.group_id == g.id)):
+        if m.user_id != user.id:
+            notify(
+                db,
+                m.user_id,
+                "study_group",
+                "New study session",
+                f"'{payload.title}' scheduled in '{g.name}'.",
+                f"/study-groups/{g.id}",
+            )
+    db.commit()
+    return {"id": s.id}
+
+
+@router.get("/peer-partners")
+def peer_partners(
+    topic: str = Query(min_length=2, max_length=80),
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    """Find practice/learning partners by topic: students whose learning
+    interests, skills or availability mention it. Mentorship is peer-to-peer
+    via connections + study sessions."""
+    result = discover_students(
+        q="",
+        college_id=None,
+        city=None,
+        skill=None,
+        department=None,
+        graduation_year=None,
+        career_interest=None,
+        target_role=None,
+        has_projects=False,
+        limit=60,
+        offset=0,
+        viewer=user,
+        db=db,
+    )
+    t = topic.lower()
+    out = []
+    for item in result["items"]:
+        haystack = " ".join(
+            [item["headline"] or "", item["availability"] or "", item["career_interests"] or ""]
+            + item["learning_interests"]
+            + [s["name"] for s in item["skills"]]
+        ).lower()
+        if t in haystack:
+            out.append(item)
+    return out[:20]

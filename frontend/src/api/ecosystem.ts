@@ -150,3 +150,28 @@ export const communities = {
   bookmarks: () => api<CommunityPost[]>('/bookmarks'),
   removePost: (id: string) => api(`/posts/${id}`, { method: 'DELETE' }),
 };
+
+export interface StudyGroup {
+  id: string; name: string; topic: string; description: string; goal: string;
+  weekly_target: string; resources: string[]; is_public: boolean;
+  owner: PublicStudent | null; member_count: number; is_member: boolean; is_owner: boolean;
+  members?: { role: string; student: PublicStudent | null }[];
+  checkins?: { id: string; author_name: string; note: string; minutes: number; created_at: string }[];
+  total_minutes?: number;
+  sessions?: { id: string; kind: string; title: string; scheduled_at: string; meeting_url: string | null }[];
+}
+
+export const studyGroups = {
+  list: (params: Record<string, string | undefined>) =>
+    api<StudyGroup[]>(`/study-groups${qs(params)}`),
+  get: (id: string) => api<StudyGroup>(`/study-groups/${id}`),
+  create: (body: Record<string, unknown>) =>
+    api<StudyGroup>('/study-groups', { method: 'POST', body: JSON.stringify(body) }),
+  join: (id: string) => api<StudyGroup>(`/study-groups/${id}/join`, { method: 'POST', body: '{}' }),
+  leave: (id: string) => api(`/study-groups/${id}/leave`, { method: 'POST', body: '{}' }),
+  checkin: (id: string, note: string, minutes: number) =>
+    api(`/study-groups/${id}/checkins`, { method: 'POST', body: JSON.stringify({ note, minutes }) }),
+  session: (id: string, body: Record<string, unknown>) =>
+    api(`/study-groups/${id}/sessions`, { method: 'POST', body: JSON.stringify(body) }),
+  partners: (topic: string) => api<PublicStudent[]>(`/peer-partners?topic=${encodeURIComponent(topic)}`),
+};

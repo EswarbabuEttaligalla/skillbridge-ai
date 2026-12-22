@@ -410,3 +410,11 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
 - Frontend communities list/detail, post detail with answers.
 - Tests: community flow backend test passed; Ruff clean; frontend
   typecheck clean, 5 tests passed.
+
+## Ecosystem Phase 6 — study groups & peer learning
+- Study groups (create/join/leave/invite connections, goals, weekly
+  targets, resources), progress check-ins with minutes, sessions
+  (study/mock interview/coding practice/peer mentorship), peer-partner
+  finder by topic. Migration `c1e5a006`.
+- Tests: study-group/partner backend test passed; Ruff clean; frontend
+  typecheck clean, 5 tests passed.

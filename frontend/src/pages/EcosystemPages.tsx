@@ -970,3 +970,172 @@ export function PostDetailPage() {
     </div>
   );
 }
+
+import { studyGroups, type StudyGroup } from '../api/ecosystem';
+
+export function StudyGroupsPage() {
+  const [topic, setTopic] = useState('');
+  const [partnerTopic, setPartnerTopic] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState({ name: '', topic: 'DSA', goal: '', weekly_target: '', description: '' });
+  const { data, isLoading } = useQuery({
+    queryKey: ['study-groups', topic], queryFn: () => studyGroups.list({ topic: topic || undefined }),
+  });
+  const { data: partners } = useQuery({
+    queryKey: ['partners', partnerTopic], queryFn: () => studyGroups.partners(partnerTopic),
+    enabled: partnerTopic.trim().length >= 2,
+  });
+  const act = async (fn: () => Promise<unknown>, done: string) => {
+    try { await fn(); setNotice(done); queryClient.invalidateQueries({ queryKey: ['study-groups'] }); }
+    catch (e) { setNotice(e instanceof Error ? e.message : 'Action failed'); }
+  };
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Study Groups & Peer Learning"
+        subtitle="Learn together: DSA partners, AI/ML circles, web dev groups, mock interviews and weekly targets."
+        action={<button type="button" className="btn-primary" onClick={() => setShowForm(!showForm)}>
+          {showForm ? 'Close' : 'Create study group'}</button>} />
+      {notice && <Notice>{notice}</Notice>}
+      {showForm && (
+        <section className="card max-w-2xl space-y-3">
+          {([['name', 'Group name *', 'DSA Daily Grind'], ['topic', 'Topic *', 'DSA'],
+            ['goal', 'Group goal', '150 problems by placement season'],
+            ['weekly_target', 'Weekly target', '25 problems / week']] as const).map(([k, label, ph]) => (
+            <label key={k} className="block text-sm">{label}
+              <input className="input mt-1" placeholder={ph} value={form[k]}
+                onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+            </label>
+          ))}
+          <textarea className="input" rows={3} placeholder="Description"
+            aria-label="Description" value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          <button type="button" className="btn-primary" disabled={form.name.trim().length < 3}
+            onClick={() => act(async () => { await studyGroups.create(form); setShowForm(false); }, 'Study group created.')}>
+            Create group</button>
+        </section>
+      )}
+      <section className="card max-w-3xl space-y-3">
+        <h2 className="font-semibold">Find a learning partner</h2>
+        <div className="flex flex-wrap gap-2">
+          {['DSA', 'Machine Learning', 'Web Development', 'Backend', 'Mock interviews'].map((t) => (
+            <button key={t} type="button" className={partnerTopic === t ? 'btn-primary !py-1.5' : 'btn-secondary !py-1.5'}
+              onClick={() => setPartnerTopic(t)}>{t}</button>
+          ))}
+        </div>
+        {partnerTopic && (partners?.length
+          ? <div className="grid gap-4 sm:grid-cols-2">{partners.map((s) => <StudentCard key={s.user_id} s={s} />)}</div>
+          : <p className="text-sm text-slate-500">No partners listed for {partnerTopic} yet — add it to your learning interests so others can find you.</p>)}
+      </section>
+      <input className="input max-w-xs" placeholder="Filter groups by topic" aria-label="Filter by topic"
+        value={topic} onChange={(e) => setTopic(e.target.value)} />
+      {isLoading ? <p className="text-slate-500">Loading groups…</p>
+        : !data?.length ? <EmptyState title="No study groups yet">Create the first group for your topic.</EmptyState>
+        : (
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {data.map((g: StudyGroup) => (
+              <article key={g.id} className="card space-y-2">
+                <Link to={`/study-groups/${g.id}`} className="font-semibold hover:text-indigo-700">{g.name}</Link>
+                <p className="text-xs font-medium text-indigo-600">{g.topic}</p>
+                <p className="line-clamp-2 text-sm text-slate-500">{g.goal || g.description}</p>
+                <p className="text-xs text-slate-400">{g.member_count} members{g.weekly_target ? ` · ${g.weekly_target}` : ''}</p>
+                {g.is_member
+                  ? <Link className="btn-secondary !py-1.5 inline-block" to={`/study-groups/${g.id}`}>Open group</Link>
+                  : <button type="button" className="btn-primary !py-1.5"
+                      onClick={() => act(() => studyGroups.join(g.id), 'Joined study group.')}>Join</button>}
+              </article>
+            ))}
+          </section>
+        )}
+    </div>
+  );
+}
+
+export function StudyGroupDetailPage() {
+  const { groupId = '' } = useParams();
+  const queryClient = useQueryClient();
+  const [note, setNote] = useState('');
+  const [minutes, setMinutes] = useState('60');
+  const [session, setSession] = useState({ kind: 'study', title: '', scheduled_at: '' });
+  const { data: g, isLoading, error } = useQuery({
+    queryKey: ['study-group', groupId], queryFn: () => studyGroups.get(groupId),
+  });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['study-group', groupId] });
+  if (isLoading) return <p className="text-slate-500">Loading group…</p>;
+  if (error || !g) return <p role="alert" className="card text-red-700">Study group not found.</p>;
+  return (
+    <div className="max-w-4xl space-y-6">
+      <PageHeader title={g.name} subtitle={`${g.topic} · ${g.member_count} members · ${g.total_minutes ?? 0} minutes logged`} />
+      <section className="card space-y-2 text-sm">
+        {g.goal && <p><strong>Goal:</strong> {g.goal}</p>}
+        {g.weekly_target && <p><strong>Weekly target:</strong> {g.weekly_target}</p>}
+        {g.description && <p className="text-slate-600">{g.description}</p>}
+        {g.resources.length > 0 && (
+          <p><strong>Resources:</strong>{' '}
+            {g.resources.map((r) => <a key={r} className="mr-2 font-medium text-indigo-600" href={r} target="_blank" rel="noreferrer">{r}</a>)}
+          </p>
+        )}
+        <p><strong>Members:</strong> {g.members?.map((m) => m.student?.name).filter(Boolean).join(', ')}</p>
+        {!g.is_member && (
+          <button type="button" className="btn-primary" onClick={async () => { await studyGroups.join(g.id); refresh(); }}>
+            Join group</button>
+        )}
+      </section>
+      <section className="card space-y-3">
+        <h2 className="font-semibold">Sessions</h2>
+        {g.sessions?.length ? g.sessions.map((s) => (
+          <p key={s.id} className="text-sm">
+            <strong>{s.title}</strong> ({s.kind.replace('_', ' ')}) — {new Date(s.scheduled_at).toLocaleString()}
+            {s.meeting_url && <> · <a className="font-medium text-indigo-600" href={s.meeting_url} target="_blank" rel="noreferrer">Join link</a></>}
+          </p>
+        )) : <p className="text-sm text-slate-500">No sessions scheduled yet.</p>}
+        {g.is_member && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <select className="input" aria-label="Session type" value={session.kind}
+              onChange={(e) => setSession({ ...session, kind: e.target.value })}>
+              <option value="study">Study session</option>
+              <option value="mock_interview">Mock interview</option>
+              <option value="coding_practice">Coding practice</option>
+              <option value="mentorship">Peer mentorship</option>
+            </select>
+            <input className="input" placeholder="Session title" aria-label="Session title"
+              value={session.title} onChange={(e) => setSession({ ...session, title: e.target.value })} />
+            <input className="input" type="datetime-local" aria-label="Session time"
+              value={session.scheduled_at} onChange={(e) => setSession({ ...session, scheduled_at: e.target.value })} />
+            <button type="button" className="btn-primary" disabled={!session.title || !session.scheduled_at}
+              onClick={async () => {
+                await studyGroups.session(g.id, {
+                  ...session, scheduled_at: new Date(session.scheduled_at).toISOString(),
+                });
+                setSession({ kind: 'study', title: '', scheduled_at: '' });
+                refresh();
+              }}>Schedule session</button>
+          </div>
+        )}
+      </section>
+      <section className="card space-y-3">
+        <h2 className="font-semibold">Progress check-ins</h2>
+        {g.checkins?.map((c) => (
+          <p key={c.id} className="text-sm">
+            <strong>{c.author_name}</strong> · {c.minutes} min — {c.note}
+            <span className="text-slate-400"> · {new Date(c.created_at).toLocaleDateString()}</span>
+          </p>
+        ))}
+        {g.is_member && (
+          <div className="flex flex-wrap gap-2">
+            <input className="input flex-1" placeholder="What did you practise today?" aria-label="Check-in note"
+              value={note} onChange={(e) => setNote(e.target.value)} />
+            <input className="input !w-28" type="number" aria-label="Minutes" value={minutes}
+              onChange={(e) => setMinutes(e.target.value)} />
+            <button type="button" className="btn-primary" disabled={note.trim().length < 2}
+              onClick={async () => {
+                await studyGroups.checkin(g.id, note, Number(minutes) || 0);
+                setNote(''); refresh();
+              }}>Check in</button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
