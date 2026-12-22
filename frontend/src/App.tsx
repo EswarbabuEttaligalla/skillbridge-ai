@@ -27,7 +27,7 @@ const AnalyticsPage = lazy(() =>
 const AdminPage = lazy(() =>
   import('./pages/AnalyticsPages').then((m) => ({ default: m.AdminPage })));
 import { InstitutionsPage, StudentDetailPage, StudentsPage } from './pages/StaffPages';
-import { CollegeDetailPage, CollegesPage, DiscoverPage, PublicProfilePage } from './pages/EcosystemPages';
+import { CollegeDetailPage, CollegesPage, ConnectionsPage, DiscoverPage, NotificationsPage, PublicProfilePage } from './pages/EcosystemPages';
 import type { Role } from './types';
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -77,6 +77,8 @@ export default function App() {
         <Route path="colleges" element={<Protected roles={['student']}><CollegesPage /></Protected>} />
         <Route path="discover" element={<Protected roles={['student']}><DiscoverPage /></Protected>} />
         <Route path="students/:userId/public" element={<Protected roles={['student']}><PublicProfilePage /></Protected>} />
+        <Route path="connections" element={<Protected roles={['student']}><ConnectionsPage /></Protected>} />
+        <Route path="notifications" element={<Protected roles={['student']}><NotificationsPage /></Protected>} />
         <Route path="colleges/:collegeId" element={<Protected roles={['student']}><CollegeDetailPage /></Protected>} />
         <Route path="resume" element={<Protected roles={['student']}><ResumePage /></Protected>} />
         <Route path="skills" element={<Protected roles={['student']}><MySkillsPage /></Protected>} />

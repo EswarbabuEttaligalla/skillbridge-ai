@@ -587,3 +587,297 @@ def student_public_profile(
     if not payload:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Student not found")
     return payload
+
+
+# ------------------------------------------------------------- connections
+from app.models.ecosystem import Report  # noqa: E402
+
+
+def _student_or_404(db: Session, user_id: uuid.UUID) -> User:
+    u = db.get(User, user_id)
+    if not u or u.role != Role.student or not u.is_active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Student not found")
+    return u
+
+
+@router.post("/connections/{user_id}", status_code=status.HTTP_201_CREATED)
+def send_connection(user_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    if user_id == user.id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "You cannot connect with yourself")
+    target = _student_or_404(db, user_id)
+    if is_blocked(db, user.id, user_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Student not found")
+    existing = connection_between(db, user.id, user_id)
+    if existing:
+        if existing.status == "accepted":
+            raise HTTPException(status.HTTP_409_CONFLICT, "Already connected")
+        if existing.status == "pending":
+            raise HTTPException(status.HTTP_409_CONFLICT, "Connection request already pending")
+        existing.requester_id, existing.addressee_id = user.id, user_id
+        existing.status = "pending"
+        conn = existing
+    else:
+        conn = Connection(requester_id=user.id, addressee_id=user_id, pair_key=pair_key(user.id, user_id))
+        db.add(conn)
+    notify(
+        db,
+        target.id,
+        "connection_request",
+        "New connection request",
+        f"{user.full_name} wants to connect with you.",
+        "/connections",
+    )
+    db.commit()
+    db.refresh(conn)
+    return {"id": conn.id, "status": conn.status}
+
+
+@router.post("/connections/{connection_id}/respond")
+def respond_connection(
+    connection_id: uuid.UUID,
+    payload: AffiliationDecisionIn,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    conn = db.get(Connection, connection_id)
+    if not conn or conn.addressee_id != user.id or conn.status != "pending":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Connection request not found")
+    conn.status = "accepted" if payload.approve else "rejected"
+    if payload.approve:
+        notify(
+            db,
+            conn.requester_id,
+            "connection_accepted",
+            "Connection accepted",
+            f"{user.full_name} accepted your connection request.",
+            "/connections",
+        )
+    db.commit()
+    return {"id": conn.id, "status": conn.status}
+
+
+@router.delete("/connections/{connection_id}")
+def remove_connection(
+    connection_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    conn = db.get(Connection, connection_id)
+    if not conn or user.id not in (conn.requester_id, conn.addressee_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Connection not found")
+    # Cancelling a pending outgoing request or removing an accepted
+    # connection both end the relationship; a fresh request is allowed later.
+    conn.status = "cancelled" if conn.status == "pending" else "removed"
+    db.commit()
+    return {"id": conn.id, "status": conn.status}
+
+
+@router.get("/connections")
+def list_connections(
+    box: str = Query(default="accepted", pattern="^(accepted|incoming|outgoing)$"),
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    if box == "accepted":
+        rows = db.scalars(
+            select(Connection).where(
+                Connection.status == "accepted",
+                or_(Connection.requester_id == user.id, Connection.addressee_id == user.id),
+            )
+        )
+    elif box == "incoming":
+        rows = db.scalars(
+            select(Connection).where(Connection.status == "pending", Connection.addressee_id == user.id)
+        )
+    else:
+        rows = db.scalars(
+            select(Connection).where(Connection.status == "pending", Connection.requester_id == user.id)
+        )
+    out = []
+    for c in rows:
+        other_id = c.addressee_id if c.requester_id == user.id else c.requester_id
+        other = db.get(User, other_id)
+        if other:
+            payload = public_profile(db, user, other) or {
+                "user_id": other.id,
+                "name": other.full_name,
+            }
+            out.append({"connection_id": c.id, "status": c.status, "student": payload})
+    return out
+
+
+@router.post("/follows/{user_id}")
+def follow(user_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    if user_id == user.id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "You cannot follow yourself")
+    _student_or_404(db, user_id)
+    if is_blocked(db, user.id, user_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Student not found")
+    if not db.scalar(select(Follow).where(Follow.follower_id == user.id, Follow.followee_id == user_id)):
+        db.add(Follow(follower_id=user.id, followee_id=user_id))
+        notify(db, user_id, "new_follower", "New follower", f"{user.full_name} followed you.", "/connections")
+        db.commit()
+    return {"following": True}
+
+
+@router.delete("/follows/{user_id}")
+def unfollow(user_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    row = db.scalar(select(Follow).where(Follow.follower_id == user.id, Follow.followee_id == user_id))
+    if row:
+        db.delete(row)
+        db.commit()
+    return {"following": False}
+
+
+@router.post("/blocks/{user_id}")
+def block(user_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    if user_id == user.id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "You cannot block yourself")
+    _student_or_404(db, user_id)
+    if not db.scalar(select(Block).where(Block.blocker_id == user.id, Block.blocked_id == user_id)):
+        db.add(Block(blocker_id=user.id, blocked_id=user_id))
+    conn = connection_between(db, user.id, user_id)
+    if conn and conn.status in ("pending", "accepted"):
+        conn.status = "removed"
+    db.commit()
+    return {"blocked": True}
+
+
+@router.delete("/blocks/{user_id}")
+def unblock(user_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    row = db.scalar(select(Block).where(Block.blocker_id == user.id, Block.blocked_id == user_id))
+    if row:
+        db.delete(row)
+        db.commit()
+    return {"blocked": False}
+
+
+class ReportIn(BaseModel):
+    target_type: str = Field(pattern="^(user|post|comment|project|event|community|message)$")
+    target_id: uuid.UUID
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+@router.post("/reports", status_code=status.HTTP_201_CREATED)
+def report(payload: ReportIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    r = Report(reporter_id=user.id, **payload.model_dump())
+    db.add(r)
+    db.commit()
+    return {"id": r.id, "status": r.status}
+
+
+@router.get("/admin/reports")
+def admin_reports(admin: User = Depends(require_roles(Role.platform_admin)), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Report).order_by(Report.created_at.desc()).limit(100))
+    return [
+        {
+            "id": r.id,
+            "reporter_id": r.reporter_id,
+            "target_type": r.target_type,
+            "target_id": r.target_id,
+            "reason": r.reason,
+            "status": r.status,
+            "created_at": r.created_at,
+        }
+        for r in rows
+    ]
+
+
+class ReportDecisionIn(BaseModel):
+    status: str = Field(pattern="^(reviewed|dismissed|actioned)$")
+
+
+@router.post("/admin/reports/{report_id}/decide")
+def decide_report(
+    report_id: uuid.UUID,
+    payload: ReportDecisionIn,
+    admin: User = Depends(require_roles(Role.platform_admin)),
+    db: Session = Depends(get_db),
+):
+    r = db.get(Report, report_id)
+    if not r:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Report not found")
+    r.status = payload.status
+    r.reviewed_by = admin.id
+    db.commit()
+    return {"id": r.id, "status": r.status}
+
+
+# ------------------------------------------------------------ notifications
+@router.get("/notifications")
+def list_notifications(
+    unread_only: bool = False,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    stmt = select(Notification).where(Notification.user_id == user.id)
+    if unread_only:
+        stmt = stmt.where(Notification.is_read.is_(False))
+    rows = db.scalars(stmt.order_by(Notification.created_at.desc()).limit(100))
+    unread = (
+        db.scalar(
+            select(func.count())
+            .select_from(Notification)
+            .where(Notification.user_id == user.id, Notification.is_read.is_(False))
+        )
+        or 0
+    )
+    return {
+        "unread": unread,
+        "items": [
+            {
+                "id": n.id,
+                "kind": n.kind,
+                "title": n.title,
+                "body": n.body,
+                "link": n.link,
+                "is_read": n.is_read,
+                "created_at": n.created_at,
+            }
+            for n in rows
+        ],
+    }
+
+
+@router.post("/notifications/read-all")
+def read_all_notifications(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(
+        select(Notification).where(Notification.user_id == user.id, Notification.is_read.is_(False))
+    )
+    for n in rows:
+        n.is_read = True
+    db.commit()
+    return {"unread": 0}
+
+
+@router.post("/notifications/{notification_id}/read")
+def read_notification(
+    notification_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    n = db.get(Notification, notification_id)
+    if not n or n.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Notification not found")
+    n.is_read = True
+    db.commit()
+    return {"id": n.id, "is_read": True}
+
+
+class NotificationPrefsIn(BaseModel):
+    muted_kinds: list[str] = Field(default_factory=list, max_length=30)
+
+
+@router.get("/notifications/preferences")
+def get_prefs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    pref = db.scalar(select(NotificationPreference).where(NotificationPreference.user_id == user.id))
+    return {"muted_kinds": pref.muted_kinds if pref else []}
+
+
+@router.put("/notifications/preferences")
+def put_prefs(
+    payload: NotificationPrefsIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    pref = db.scalar(select(NotificationPreference).where(NotificationPreference.user_id == user.id))
+    if not pref:
+        pref = NotificationPreference(user_id=user.id)
+        db.add(pref)
+    pref.muted_kinds = payload.muted_kinds
+    db.commit()
+    return {"muted_kinds": pref.muted_kinds}

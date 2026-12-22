@@ -355,5 +355,164 @@ export function PublicProfileEditor({ profile }: { profile: StudentProfile }) {
   );
 }
 
-// Replaced with full connection actions in Phase 3.
-function ConnectionActions(_props: { s: PublicStudent }) { return null; }
+import { network } from '../api/ecosystem';
+
+export function ConnectionActions({ s }: { s: PublicStudent }) {
+  const queryClient = useQueryClient();
+  const [msg, setMsg] = useState<string | null>(null);
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['public-profile', s.user_id] });
+    queryClient.invalidateQueries({ queryKey: ['connections'] });
+    queryClient.invalidateQueries({ queryKey: ['discover'] });
+  };
+  const act = async (fn: () => Promise<unknown>, done: string) => {
+    try { await fn(); setMsg(done); refresh(); }
+    catch (e) { setMsg(e instanceof Error ? e.message : 'Action failed'); }
+  };
+  if (s.is_self) return null;
+  return (
+    <div className="space-y-2 pt-2">
+      <div className="flex flex-wrap gap-2">
+        {s.connection_status === 'accepted' ? (
+          <>
+            <Link className="btn-primary !py-1.5" to={`/messages/${s.user_id}`}>Message</Link>
+            <button type="button" className="btn-secondary !py-1.5"
+              onClick={() => act(() => network.removeConnection(s.connection_id!), 'Connection removed.')}>
+              Remove connection</button>
+          </>
+        ) : s.connection_status === 'pending' && s.connection_direction === 'outgoing' ? (
+          <button type="button" className="btn-secondary !py-1.5"
+            onClick={() => act(() => network.removeConnection(s.connection_id!), 'Request cancelled.')}>
+            Cancel request</button>
+        ) : s.connection_status === 'pending' ? (
+          <>
+            <button type="button" className="btn-primary !py-1.5"
+              onClick={() => act(() => network.respond(s.connection_id!, true), 'Connected!')}>Accept</button>
+            <button type="button" className="btn-secondary !py-1.5"
+              onClick={() => act(() => network.respond(s.connection_id!, false), 'Request rejected.')}>Reject</button>
+          </>
+        ) : (
+          <button type="button" className="btn-primary !py-1.5"
+            onClick={() => act(() => network.connect(s.user_id), 'Connection request sent.')}>Connect</button>
+        )}
+        <button type="button" className="btn-secondary !py-1.5"
+          onClick={() => act(() => s.is_following ? network.unfollow(s.user_id) : network.follow(s.user_id),
+            s.is_following ? 'Unfollowed.' : 'Following.')}>
+          {s.is_following ? 'Unfollow' : 'Follow'}</button>
+        <button type="button" className="btn-secondary !py-1.5"
+          onClick={() => {
+            const reason = window.prompt('Why are you reporting this student?');
+            if (reason) act(() => network.report('user', s.user_id, reason), 'Report submitted for review.');
+          }}>Report</button>
+        <button type="button" className="btn-secondary !py-1.5 text-red-600"
+          onClick={() => { if (window.confirm('Block this student? They will no longer see you.'))
+            act(() => network.block(s.user_id), 'Student blocked.'); }}>Block</button>
+      </div>
+      {msg && <Notice>{msg}</Notice>}
+    </div>
+  );
+}
+
+export function ConnectionsPage() {
+  const queryClient = useQueryClient();
+  const [box, setBox] = useState('accepted');
+  const { data, isLoading } = useQuery({
+    queryKey: ['connections', box], queryFn: () => network.connections(box),
+  });
+  const act = async (fn: () => Promise<unknown>) => {
+    await fn(); queryClient.invalidateQueries({ queryKey: ['connections'] });
+  };
+  return (
+    <div className="space-y-6">
+      <PageHeader title="My Network" subtitle="Connections, pending requests and people you follow across colleges." />
+      <div className="flex gap-2">
+        {[['accepted', 'Connections'], ['incoming', 'Requests received'], ['outgoing', 'Requests sent']].map(([k, label]) => (
+          <button key={k} type="button" onClick={() => setBox(k)}
+            className={box === k ? 'btn-primary !py-1.5' : 'btn-secondary !py-1.5'}>{label}</button>
+        ))}
+      </div>
+      {isLoading ? <p className="text-slate-500">Loading…</p>
+        : !data?.length ? <EmptyState title="Nothing here yet">Discover students and send your first connection request.</EmptyState>
+        : (
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {data.map((c) => (
+              <div key={c.connection_id} className="space-y-2">
+                <StudentCard s={c.student} />
+                {box === 'incoming' && (
+                  <div className="flex gap-2">
+                    <button type="button" className="btn-primary !py-1.5"
+                      onClick={() => act(() => network.respond(c.connection_id, true))}>Accept</button>
+                    <button type="button" className="btn-secondary !py-1.5"
+                      onClick={() => act(() => network.respond(c.connection_id, false))}>Reject</button>
+                  </div>
+                )}
+                {box !== 'incoming' && (
+                  <button type="button" className="btn-secondary !py-1.5"
+                    onClick={() => act(() => network.removeConnection(c.connection_id))}>
+                    {box === 'outgoing' ? 'Cancel request' : 'Remove connection'}</button>
+                )}
+              </div>
+            ))}
+          </section>
+        )}
+    </div>
+  );
+}
+
+export function NotificationsPage() {
+  const queryClient = useQueryClient();
+  const { data, isLoading } = useQuery({ queryKey: ['notifications'], queryFn: network.notifications });
+  const { data: prefs } = useQuery({ queryKey: ['notif-prefs'], queryFn: network.prefs });
+  const kinds = ['connection_request', 'connection_accepted', 'project_application',
+    'community', 'study_group', 'event_reminder', 'message'];
+  const toggle = async (kind: string) => {
+    const muted = prefs?.muted_kinds ?? [];
+    await network.setPrefs(muted.includes(kind) ? muted.filter((k) => k !== kind) : [...muted, kind]);
+    queryClient.invalidateQueries({ queryKey: ['notif-prefs'] });
+  };
+  return (
+    <div className="max-w-3xl space-y-6">
+      <PageHeader title="Notifications" subtitle={data ? `${data.unread} unread` : undefined}
+        action={<button type="button" className="btn-secondary" onClick={async () => {
+          await network.readAll(); queryClient.invalidateQueries({ queryKey: ['notifications'] });
+        }}>Mark all read</button>} />
+      {isLoading ? <p className="text-slate-500">Loading…</p>
+        : !data?.items.length ? <EmptyState title="No notifications yet" />
+        : (
+          <ul className="space-y-2">
+            {data.items.map((n) => (
+              <li key={n.id} className={`card !py-3 ${n.is_read ? 'opacity-70' : ''}`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-medium">{n.title}</p>
+                    {n.body && <p className="text-sm text-slate-500">{n.body}</p>}
+                    <p className="text-xs text-slate-400">{new Date(n.created_at).toLocaleString()}</p>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    {n.link && <Link className="text-sm font-semibold text-indigo-600" to={n.link}>Open</Link>}
+                    {!n.is_read && (
+                      <button type="button" className="text-sm text-slate-500" onClick={async () => {
+                        await network.readOne(n.id);
+                        queryClient.invalidateQueries({ queryKey: ['notifications'] });
+                      }}>Mark read</button>
+                    )}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      <section className="card space-y-2">
+        <h2 className="font-semibold">Preferences</h2>
+        <p className="text-sm text-slate-500">Mute notification types you don't want.</p>
+        {kinds.map((k) => (
+          <label key={k} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={!(prefs?.muted_kinds ?? []).includes(k)}
+              onChange={() => toggle(k)} />
+            {k.replaceAll('_', ' ')}
+          </label>
+        ))}
+      </section>
+    </div>
+  );
+}

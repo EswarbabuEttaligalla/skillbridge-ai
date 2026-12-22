@@ -54,3 +54,28 @@ export const discover = {
   recommended: () => api<PublicStudent[]>('/discover/recommended'),
   publicProfile: (id: string) => api<PublicStudent>(`/students/${id}/public-profile`),
 };
+
+export interface ConnectionItem { connection_id: string; status: string; student: PublicStudent }
+export interface AppNotification {
+  id: string; kind: string; title: string; body: string;
+  link: string | null; is_read: boolean; created_at: string;
+}
+
+export const network = {
+  connect: (id: string) => api(`/connections/${id}`, { method: 'POST', body: '{}' }),
+  respond: (id: string, approve: boolean) =>
+    api(`/connections/${id}/respond`, { method: 'POST', body: JSON.stringify({ approve }) }),
+  removeConnection: (id: string) => api(`/connections/${id}`, { method: 'DELETE' }),
+  connections: (box: string) => api<ConnectionItem[]>(`/connections?box=${box}`),
+  follow: (id: string) => api(`/follows/${id}`, { method: 'POST', body: '{}' }),
+  unfollow: (id: string) => api(`/follows/${id}`, { method: 'DELETE' }),
+  block: (id: string) => api(`/blocks/${id}`, { method: 'POST', body: '{}' }),
+  report: (targetType: string, targetId: string, reason: string) =>
+    api('/reports', { method: 'POST', body: JSON.stringify({ target_type: targetType, target_id: targetId, reason }) }),
+  notifications: () => api<{ unread: number; items: AppNotification[] }>('/notifications'),
+  readAll: () => api('/notifications/read-all', { method: 'POST', body: '{}' }),
+  readOne: (id: string) => api(`/notifications/${id}/read`, { method: 'POST', body: '{}' }),
+  prefs: () => api<{ muted_kinds: string[] }>('/notifications/preferences'),
+  setPrefs: (muted: string[]) =>
+    api('/notifications/preferences', { method: 'PUT', body: JSON.stringify({ muted_kinds: muted }) }),
+};

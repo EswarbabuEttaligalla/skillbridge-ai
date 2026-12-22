@@ -122,3 +122,40 @@ def test_discovery_public_profile_privacy(client, admin_headers):
     assert client.get("/api/v1/discover/students", headers=ha, params={"q": "Bala"}).json()["items"] == []
     uid = items[0]["user_id"]
     assert client.get(f"/api/v1/students/{uid}/public-profile", headers=ha).status_code == 404
+
+
+def test_connections_follow_block_report_notifications(client):
+    a = register_student(client, email="conn-a@example.com", name="Conn A")
+    b = register_student(client, email="conn-b@example.com", name="Conn B")
+    ha, hb = auth_headers(a), auth_headers(b)
+    bid = client.get("/api/v1/discover/students", headers=ha, params={"q": "Conn B"}).json()["items"][0][
+        "user_id"
+    ]
+    res = client.post(f"/api/v1/connections/{bid}", headers=ha, json={})
+    assert res.status_code == 201, res.text
+    cid = res.json()["id"]
+    # B notified, accepts.
+    notes = client.get("/api/v1/notifications", headers=hb).json()
+    assert notes["unread"] >= 1
+    assert (
+        client.post(f"/api/v1/connections/{cid}/respond", headers=hb, json={"approve": True}).json()["status"]
+        == "accepted"
+    )
+    assert len(client.get("/api/v1/connections", headers=ha).json()) == 1
+    # Follow + report.
+    assert client.post(f"/api/v1/follows/{bid}", headers=ha, json={}).json()["following"]
+    assert client.delete(f"/api/v1/follows/{bid}", headers=ha).json()["following"] is False
+    assert (
+        client.post(
+            "/api/v1/reports",
+            headers=ha,
+            json={"target_type": "user", "target_id": bid, "reason": "Spam messages"},
+        ).status_code
+        == 201
+    )
+    # Block removes connection and hides profile.
+    client.post(f"/api/v1/blocks/{bid}", headers=ha, json={})
+    assert client.get("/api/v1/connections", headers=ha).json() == []
+    assert client.get(f"/api/v1/students/{bid}/public-profile", headers=ha).status_code == 404
+    client.delete(f"/api/v1/blocks/{bid}", headers=ha)
+    assert client.get(f"/api/v1/students/{bid}/public-profile", headers=ha).status_code == 200

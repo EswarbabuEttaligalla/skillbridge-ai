@@ -383,3 +383,12 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   page, public-profile editor with privacy toggle.
 - Tests: discovery/privacy backend test passed; Ruff clean; frontend
   typecheck clean, 5 tests passed.
+
+## Ecosystem Phase 3 — connections & notifications
+- Connection requests (send/accept/reject/cancel/remove), follow/unfollow,
+  block/unblock (hides profiles, removes connection), reports + admin
+  review, notifications list/read/preferences. Migration `c1e5a003`.
+- Frontend: My Network page, Notifications page with preferences,
+  connection actions on public profiles.
+- Tests: connection/follow/block/report/notification backend test passed;
+  Ruff clean; frontend typecheck clean, 5 tests passed.
