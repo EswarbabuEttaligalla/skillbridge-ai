@@ -76,6 +76,13 @@ class Settings(BaseSettings):
                 problems.append("EXPOSE_DEV_TOKENS must be false in production")
             if not self.cookie_secure:
                 problems.append("COOKIE_SECURE must be true in production (HTTPS)")
+            frontend = self.frontend_url.strip().rstrip("/")
+            if not frontend.startswith("https://") or "localhost" in frontend or "127.0.0.1" in frontend:
+                problems.append(
+                    "FRONTEND_URL must be the public https frontend origin "
+                    "in production (email verification/reset links are built "
+                    "from it); localhost is not allowed"
+                )
             if problems:
                 raise ValueError("Unsafe production configuration: " + "; ".join(problems))
         return self

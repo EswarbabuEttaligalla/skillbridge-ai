@@ -62,7 +62,7 @@ class SmtpEmailService:
         logger.info("email sent via SMTP to %s", to)
 
     def send_verification_email(self, *, to: str, token: str) -> None:
-        link = f"{self._settings.frontend_url}/verify-email?token={token}"
+        link = f"{self._settings.frontend_url.rstrip('/')}/verify-email?token={token}"
         self._send(
             to=to,
             subject="Verify your SkillBridge AI account",
@@ -71,7 +71,7 @@ class SmtpEmailService:
         )
 
     def send_password_reset_email(self, *, to: str, token: str) -> None:
-        link = f"{self._settings.frontend_url}/reset-password?token={token}"
+        link = f"{self._settings.frontend_url.rstrip('/')}/reset-password?token={token}"
         self._send(
             to=to,
             subject="Reset your SkillBridge AI password",
