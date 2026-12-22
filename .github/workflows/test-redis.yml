@@ -39,7 +39,17 @@ jobs:
           import time
           import uuid
 
-          url = os.environ.get("REDIS_URL", "").strip()
+          raw = os.environ.get("REDIS_URL", "")
+          # Safe diagnostic: booleans only, never any part of the value.
+          stripped = raw.strip()
+          print("Diagnostic: secret present:", bool(raw))
+          print("Diagnostic: starts with rediss://:", stripped.startswith("rediss://"))
+          print("Diagnostic: leading/trailing whitespace:", raw != stripped)
+          print("Diagnostic: starts with REDIS_URL=:", stripped.startswith("REDIS_URL="))
+          print("Diagnostic: wrapped in quotation marks:",
+                len(stripped) >= 2 and stripped[0] == stripped[-1]
+                and stripped[0] in ("'", '"'))
+          url = stripped
           if not url:
               sys.exit("REDIS_URL secret is not set. Add it in "
                        "Settings -> Secrets and variables -> Actions.")
