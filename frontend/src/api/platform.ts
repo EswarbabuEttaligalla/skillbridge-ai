@@ -23,6 +23,15 @@ export interface Comparison {
     matched_required_skills: string[]; missing_required_skills: string[];
     matched_preferred_skills: string[]; missing_preferred_skills: string[];
     suggestions: string[]; note: string;
+    engine?: string;
+    semantic_required_coverage_percent?: number;
+    semantic_preferred_coverage_percent?: number;
+    semantic_note?: string;
+    match_explanations?: Array<{
+      skill: string; kind: string; strength: number; match_type: string;
+      evidence: string | null; section: string | null; via: string | null;
+      explanation: string;
+    }>;
   };
 }
 export interface GapItem {

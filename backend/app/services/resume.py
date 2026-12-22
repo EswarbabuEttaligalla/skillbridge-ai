@@ -8,6 +8,7 @@ import re
 
 from app.services.ai import openai_json
 from app.services.seed_data import ALIAS_TO_SKILL
+from app.services.semantic import SemanticMatcher, find_synonym_skills
 
 SECTION_HEADERS = {
     "education": ["education", "academic background", "qualifications"],
@@ -255,6 +256,12 @@ def parse_job_description(text: str, title_hint: str = "") -> dict:
         skill_position = sentence.find(skill["matched_as"])
         is_preferred = bool(marker_positions) and min(marker_positions) < skill_position
         (preferred if is_preferred else required).append(skill["skill"])
+    for skill, phrase in find_synonym_skills(text).items():
+        if skill not in required and skill not in preferred:
+            sentence = next((s for s in sentences if phrase in s), "")
+            marker_positions = [sentence.find(m) for m in preferred_markers if m in sentence]
+            is_preferred = bool(marker_positions) and min(marker_positions) < sentence.find(phrase)
+            (preferred if is_preferred else required).append(skill)
     experience = re.findall(r"(\d+)\+?\s*(?:years|yrs)", lowered)
     education = [kw for kw in ("bachelor", "master", "b.tech", "m.tech", "phd", "degree") if kw in lowered]
     return {
@@ -286,7 +293,9 @@ def compare_resume_to_job(parsed: dict, analysis: dict, job: dict) -> dict:
         suggestions.append(
             "The job mentions education requirements but your resume has no clear Education section."
         )
+    semantic = SemanticMatcher().match_requirements(parsed, sorted(required), sorted(preferred))
     return {
+        **semantic,
         "required_skill_coverage_percent": coverage,
         "preferred_skill_coverage_percent": preferred_coverage,
         "matched_required_skills": matched_required,

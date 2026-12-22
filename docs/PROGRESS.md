@@ -482,3 +482,15 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   endpoints 401 unauthenticated). First Platform Admin existence
   UNVERIFIED — bootstrap is Eswar's manual step (ADMIN_BOOTSTRAP_GUIDE.md).
   Not declared production-ready until bootstrap + real approval verified.
+
+## 22 Dec 2026 — Zero-cost AI Phase 0 + Phase 1 (semantic resume/JD)
+
+- Phase 0 measured: all-MiniLM-L6-v2 ONNX is 90.4MB, RSS 197MB after
+  load, 377MB peak (batch 32), 31ms/text single-core; plus app baseline
+  78MB it is unsafe on Render Free 512MB/~0.1CPU. Not added to
+  production. Full report: docs/AI_PHASE0_FEASIBILITY.md.
+- Phase 1 implemented `local-semantic-tfidf` (services/semantic.py):
+  word+char n-gram TF-IDF over section-aware evidence, synonym phrases,
+  related-skill graph, per-requirement explanations, required/preferred
+  preserved, exact coverage unchanged, frontend semantic panel.
+  Benchmark: 9.98ms/comparison, 36MB RSS. No deployment performed.

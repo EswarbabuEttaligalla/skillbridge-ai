@@ -206,6 +206,23 @@ export default function ResumePage() {
               <p className="text-sm text-slate-500">Required-skill coverage evidenced in your resume. {comparison.report.note}</p>
               <p className="mt-3 text-sm"><strong>Matched:</strong> {comparison.report.matched_required_skills.join(', ') || 'None'}</p>
               <p className="mt-1 text-sm"><strong>Missing:</strong> {comparison.report.missing_required_skills.join(', ') || 'None'}</p>
+              {comparison.report.semantic_required_coverage_percent !== undefined && (
+                <div className="mt-4">
+                  <p className="text-sm"><strong>Semantic coverage:</strong>{' '}
+                    {comparison.report.semantic_required_coverage_percent}% required,{' '}
+                    {comparison.report.semantic_preferred_coverage_percent}% preferred
+                    {' '}({comparison.report.engine}). {comparison.report.semantic_note}</p>
+                  <ul className="mt-2 space-y-2 text-sm text-slate-600">
+                    {(comparison.report.match_explanations ?? []).map((m) => (
+                      <li key={`${m.kind}-${m.skill}`} className="border-l-2 border-slate-200 pl-3">
+                        <strong>{m.skill}</strong> ({m.kind}, {m.match_type.replace('_', ' ')},
+                        {' '}{Math.round(m.strength * 100)}%): {m.explanation}
+                        {m.evidence && <span className="block text-slate-500">Evidence{m.section ? ` (${m.section})` : ''}: “{m.evidence}”</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-600">
                 {comparison.report.suggestions.map((s) => <li key={s}>{s}</li>)}
               </ul>
