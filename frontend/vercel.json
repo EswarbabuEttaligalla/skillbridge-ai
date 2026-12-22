@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://skillbridge-ai-api.onrender.com/api/:path*"
+      "destination": "https://skillbridge-ai-api-3yam.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",
