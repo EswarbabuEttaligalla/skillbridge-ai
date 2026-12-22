@@ -780,6 +780,19 @@ def recommended_students(
     return [item for _, item in scored[:limit]]
 
 
+@router.get("/discover/teammates")
+def discover_teammates(
+    needed: str = "",
+    limit: int = Query(default=10, ge=1, le=30),
+    viewer: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    from app.services.intelligence import teammate_recommendations
+
+    skills = [s.strip() for s in needed.split(",") if s.strip()][:10]
+    return teammate_recommendations(db, viewer, needed_skills=skills, limit=limit)
+
+
 @router.get("/students/{user_id}/public-profile")
 def student_public_profile(
     user_id: uuid.UUID, viewer: User = Depends(get_current_user), db: Session = Depends(get_db)

@@ -396,3 +396,128 @@ def interview_coach(db: Session, user: User) -> dict:
         "preparation_plan": plan,
         "note": "Rubric-based tracking; interview scores are preparation indicators.",
     }
+
+
+# --------------------------------------------------------------- Phase 4
+def teammate_recommendations(
+    db: Session, user: User, needed_skills: list[str] | None = None, limit: int = 10
+) -> dict:
+    """Complementary-skill matching over public profiles only.
+
+    Respects blocks, private profiles and existing connections; verified
+    skills only count as complementary strengths. Daily rotation avoids
+    repeatedly surfacing the same people at equal scores.
+    """
+    import datetime
+    import hashlib
+
+    from app.models.ecosystem import Block, Connection
+    from app.models.entities import Institution, InstitutionMembership, Role
+    from app.services.catalogue import student_evidence_bulk
+
+    ctx = mentor_context(db, user)
+    gaps = {g["skill"] for g in ctx["priority_gaps"]}
+    wanted = set(needed_skills or []) | gaps
+    my_profile = _profile(db, user.id)
+    my_interests = {i.lower() for i in (my_profile.learning_interests or [])} if my_profile else set()
+    blocked = set()
+    for r in db.scalars(select(Block).where((Block.blocker_id == user.id) | (Block.blocked_id == user.id))):
+        blocked.add(r.blocked_id if r.blocker_id == user.id else r.blocker_id)
+    connected = set()
+    for r in db.scalars(
+        select(Connection).where(
+            (Connection.requester_id == user.id) | (Connection.addressee_id == user.id),
+            Connection.status == "accepted",
+        )
+    ):
+        connected.add(r.addressee_id if r.requester_id == user.id else r.requester_id)
+    candidates = db.scalars(
+        select(User).where(User.role == Role.student, User.id != user.id, User.is_active.is_(True)).limit(500)
+    ).all()
+    profiles = {
+        p.user_id: p
+        for p in db.scalars(
+            select(StudentProfile).where(
+                StudentProfile.user_id.in_([c.id for c in candidates] or [user.id]),
+                StudentProfile.is_public.is_(True),
+            )
+        )
+    }
+    evidence = student_evidence_bulk(db, [c.id for c in candidates if c.id in profiles])
+    day = datetime.date.today().isoformat()
+    scored = []
+    for cand in candidates:
+        if cand.id in blocked or cand.id in connected or cand.id not in profiles:
+            continue
+        profile = profiles[cand.id]
+        if not (profile.visibility or {}).get("skills", True):
+            continue
+        verified = {
+            n: e["verified_proficiency"]
+            for n, e in evidence.get(cand.id, {}).items()
+            if e.get("verified_proficiency") is not None
+        }
+        complementary = sorted(set(verified) & wanted)
+        shared_interests = sorted(
+            {i for i in (profile.learning_interests or []) if i.lower() in my_interests}
+        )
+        score = 3.0 * len(complementary) + len(shared_interests)
+        reasons = []
+        if complementary:
+            reasons.append(
+                "Verified strength in " + ", ".join(complementary) + " — complementary to your gaps/needs."
+            )
+        if shared_interests:
+            reasons.append("Shared interests: " + ", ".join(shared_interests))
+        if profile.availability and "project" in profile.availability.lower():
+            score += 1
+            reasons.append("Open to project collaboration.")
+        if ctx["target_role"] in (profile.target_roles or []):
+            score += 1
+            reasons.append(f"Same target role: {ctx['target_role']}.")
+        if score <= 0:
+            continue
+        membership = db.scalar(select(InstitutionMembership).where(InstitutionMembership.user_id == cand.id))
+        college = None
+        if membership:
+            inst = db.get(Institution, membership.institution_id)
+            college = inst.name if inst else None
+        jitter = int(hashlib.sha256(f"{day}:{cand.id}".encode()).hexdigest()[:4], 16) / 65535
+        scored.append(
+            (
+                score + jitter * 0.4,
+                {
+                    "user_id": str(cand.id),
+                    "name": profile.display_name or cand.full_name,
+                    "college": college,
+                    "availability": profile.availability,
+                    "complementary_verified_skills": complementary,
+                    "shared_interests": shared_interests,
+                    "score": round(score, 1),
+                    "reasons": reasons,
+                },
+            )
+        )
+    scored.sort(key=lambda x: -x[0])
+    return {
+        "engine": ENGINE,
+        "wanted_skills": sorted(wanted),
+        "teammates": [item for _s, item in scored[:limit]],
+        "note": "Public profiles only; blocks, private profiles and existing "
+        "connections excluded. No private data is exposed.",
+    }
+
+
+def project_team_recommendations(db: Session, user: User, project_id: uuid.UUID) -> dict | None:
+    from app.models.ecosystem import CollabProject, ProjectMember
+
+    project = db.get(CollabProject, project_id)
+    if not project or project.owner_id != user.id:
+        return None
+    members = {
+        m.user_id for m in db.scalars(select(ProjectMember).where(ProjectMember.project_id == project.id))
+    }
+    result = teammate_recommendations(db, user, needed_skills=list(project.required_skills or []), limit=20)
+    result["teammates"] = [t for t in result["teammates"] if uuid.UUID(t["user_id"]) not in members][:10]
+    result["project"] = {"id": str(project.id), "title": project.title, "roles_needed": project.roles_needed}
+    return result

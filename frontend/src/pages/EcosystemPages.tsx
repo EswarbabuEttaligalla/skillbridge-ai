@@ -276,6 +276,7 @@ export function DiscoverPage() {
     }),
   });
   const { data: recommended } = useQuery({ queryKey: ['recommended'], queryFn: discover.recommended });
+  const { data: teammates } = useQuery({ queryKey: ['teammates'], queryFn: () => discover.teammates() });
   return (
     <div className="space-y-6">
       <PageHeader title="Discover Students"
@@ -292,6 +293,17 @@ export function DiscoverPage() {
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {recommended.slice(0, 6).map((s) => <StudentCard key={s.user_id} s={s} />)}
           </div>
+        </section>
+      )}
+      {(teammates?.teammates?.length ?? 0) > 0 && !q && (
+        <section className="card space-y-2" aria-label="Complementary teammates">
+          <h2 className="font-semibold">Complementary teammates for you</h2>
+          <p className="text-xs text-slate-500">Engine: local-deterministic-nlp · verified strengths matched to your gaps; blocks and private profiles excluded.</p>
+          <ul className="space-y-2 text-sm">
+            {(teammates?.teammates ?? []).map((t: any) => (
+              <li key={t.user_id}><strong>{t.name}</strong>{t.college ? ` · ${t.college}` : ''} — {t.reasons.join(' ')}</li>
+            ))}
+          </ul>
         </section>
       )}
       {isLoading ? <p className="text-slate-500">Finding students…</p>

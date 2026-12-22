@@ -54,6 +54,8 @@ export const discover = {
   students: (params: Record<string, string | number | undefined>) =>
     api<{ items: PublicStudent[]; total: number }>(`/discover/students${qs(params)}`),
   recommended: () => api<PublicStudent[]>('/discover/recommended'),
+  teammates: (needed = '') =>
+    api<Record<string, any>>(`/discover/teammates${needed ? `?needed=${encodeURIComponent(needed)}` : ''}`),
   publicProfile: (id: string) => api<PublicStudent>(`/students/${id}/public-profile`),
 };
 
