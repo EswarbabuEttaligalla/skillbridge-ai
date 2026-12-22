@@ -7,6 +7,7 @@ proficiency — the deterministic gap engine remains authoritative.
 """
 
 import uuid
+from collections import Counter
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -261,4 +262,137 @@ def mentor_answer(db: Session, user: User, question: str, history: list[str] | N
         "resume_mentioned_skills": ctx["resume_mentioned_skills"],
         "priority_gaps": gaps[:4],
         "note": ctx["provenance_note"],
+    }
+
+
+# --------------------------------------------------------------- Phase 3
+_CONCEPT_SYNONYMS = {
+    "caching": ["cache", "redis", "in-memory"],
+    "scalability": ["scale", "horizontal", "load balancer", "sharding"],
+    "database": ["sql", "postgres", "mysql", "table", "index"],
+    "authentication": ["login", "jwt", "token", "session"],
+    "complexity": ["big o", "time complexity", "o(n", "log n"],
+    "testing": ["unit test", "integration test", "test case"],
+    "api": ["endpoint", "rest", "http"],
+    "state": ["usestate", "redux", "context"],
+    "performance": ["optimise", "optimize", "latency", "profiling"],
+    "security": ["encryption", "hashing", "xss", "csrf", "injection"],
+}
+
+
+def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
+    """Rubric scoring with synonym-aware concept detection.
+
+    Keyword/concept presence is evidence of coverage, not proof of
+    understanding — the evaluation says so explicitly.
+    """
+    lowered = answer.lower()
+    matched, missing, via = [], [], {}
+    for concept in concepts:
+        c = concept.lower()
+        if c in lowered:
+            matched.append(concept)
+            via[concept] = "exact"
+            continue
+        syns = _CONCEPT_SYNONYMS.get(c, [])
+        hit = next((s for s in syns if s in lowered), None)
+        # partial token overlap for multi-word concepts
+        if not hit and len(c.split()) > 1:
+            toks = [t for t in c.split() if len(t) > 3]
+            if toks and sum(t in lowered for t in toks) >= len(toks) - 1:
+                hit = "partial phrase"
+        if hit:
+            matched.append(concept)
+            via[concept] = f"synonym:{hit}"
+        else:
+            missing.append(concept)
+    words = len(answer.split())
+    coverage = round(10 * len(matched) / len(concepts), 1) if concepts else 5.0
+    explanation = round(min(10.0, words / 12), 1)
+    structure = (
+        8.0
+        if any(
+            w in lowered
+            for w in ("first", "then", "because", "example", "for instance", "trade-off", "tradeoff")
+        )
+        else 5.0
+    )
+    overall = round(0.5 * coverage + 0.2 * explanation + 0.15 * structure + 0.15 * coverage, 1)
+    follow_ups = [
+        f"You didn't mention {m} — how would {m} change your answer in production?" for m in missing[:2]
+    ] or ["Good coverage — now explain the main trade-off and when you would choose differently."]
+    suggestions = []
+    if missing:
+        suggestions.append(f"Add explicit coverage of: {', '.join(missing)}.")
+    if words < 60:
+        suggestions.append("Expand with a concrete example; short answers score low on explanation.")
+    if structure < 8:
+        suggestions.append("Structure: define, explain how it works, give an example, state trade-offs.")
+    return {
+        "engine": ENGINE,
+        "overall": overall,
+        "technical_correctness": coverage,
+        "explanation_quality": explanation,
+        "problem_solving_approach": structure,
+        "communication_clarity": structure,
+        "completeness": coverage,
+        "matched_concepts": matched,
+        "matched_via": via,
+        "missing_concepts": missing,
+        "follow_up_questions": follow_ups,
+        "improvement_suggestions": suggestions,
+        "feedback": (
+            "Strong coverage of the expected concepts."
+            if not missing
+            else f"Cover these points next time: {', '.join(missing)}."
+        ),
+        "next_steps": "Practise the follow-up questions, then retry at the same difficulty.",
+        "rubric_note": "Explainable rubric scoring with synonym-aware concept detection; "
+        "concept presence indicates coverage, not proof of understanding. Interview "
+        "evidence never creates assessment-verified proficiency.",
+    }
+
+
+def interview_coach(db: Session, user: User) -> dict:
+    rows = db.scalars(
+        select(Interview)
+        .where(Interview.user_id == user.id, Interview.overall_score.is_not(None))
+        .order_by(Interview.completed_at.desc())
+        .limit(20)
+    ).all()
+    by_cat: dict[str, list[float]] = {}
+    weak: Counter = Counter()
+    from app.models.platform import InterviewQuestion
+
+    for r in rows:
+        by_cat.setdefault(r.category, []).append(r.overall_score)
+        for q in db.scalars(select(InterviewQuestion).where(InterviewQuestion.interview_id == r.id)):
+            for m in (q.evaluation or {}).get("missing_concepts", []):
+                weak[m] += 1
+    topics = [
+        {"category": c, "sessions": len(v), "average_score": round(sum(v) / len(v), 1), "latest_score": v[0]}
+        for c, v in sorted(by_cat.items(), key=lambda kv: sum(kv[1]) / len(kv[1]))
+    ]
+    plan = [
+        {
+            "focus": t["category"],
+            "action": f"Two {t['category']} mock sessions this week; average is {t['average_score']}/10.",
+            "why": "Lowest-scoring interview category.",
+        }
+        for t in topics[:2]
+    ] + [
+        {
+            "focus": concept,
+            "action": f"Revise {concept} and answer one question aloud covering it.",
+            "why": f"Missed in {count} evaluated answer(s).",
+        }
+        for concept, count in weak.most_common(3)
+    ]
+    return {
+        "engine": ENGINE,
+        "sessions": len(rows),
+        "topic_performance": topics,
+        "weak_concepts": [{"concept": c, "times_missed": n} for c, n in weak.most_common(5)],
+        "preparation_plan": plan,
+        "note": "Rubric-based tracking; interview scores are preparation indicators.",
     }

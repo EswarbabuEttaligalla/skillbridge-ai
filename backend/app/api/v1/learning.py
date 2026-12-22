@@ -277,34 +277,10 @@ def _evaluate_interview_answer(question: InterviewQuestion, answer: str) -> tupl
             "feedback": f"Passed {outcome['passed']}/{outcome['total']} test cases.",
             "next_steps": "Review failing cases and edge conditions." if score < 10 else "All tests pass.",
         }
-    concepts = question.rubric.get("concepts", [])
-    lowered = answer.lower()
-    matched = [c for c in concepts if c in lowered]
-    missing = [c for c in concepts if c not in lowered]
-    words = len(answer.split())
-    correctness = round(10 * len(matched) / len(concepts), 1) if concepts else 5.0
-    explanation = round(min(10.0, words / 12), 1)  # ~120 words for full marks
-    structure = (
-        8.0 if any(w in lowered for w in ("first", "then", "because", "example", "for instance")) else 5.0
-    )
-    completeness = round(10 * len(matched) / len(concepts), 1) if concepts else 5.0
-    overall = round(0.45 * correctness + 0.2 * explanation + 0.15 * structure + 0.2 * completeness, 1)
-    return overall, {
-        "technical_correctness": correctness,
-        "explanation_quality": explanation,
-        "problem_solving_approach": structure,
-        "communication_clarity": structure,
-        "completeness": completeness,
-        "matched_concepts": matched,
-        "missing_concepts": missing,
-        "feedback": (
-            "Strong coverage of the expected concepts."
-            if not missing
-            else f"Cover these points next time: {', '.join(missing)}."
-        ),
-        "next_steps": "Practise explaining with a concrete example and complexity/trade-offs.",
-        "rubric_note": "Scored against an explicit concept rubric; not an LLM opinion alone.",
-    }
+    from app.services.intelligence import evaluate_answer_semantic
+
+    evaluation = evaluate_answer_semantic(question.rubric.get("concepts", []), answer)
+    return evaluation.pop("overall"), evaluation
 
 
 @router.post("/interviews/{interview_id}/answers")
@@ -364,6 +340,13 @@ def answer_interview(
     db.commit()
     db.refresh(interview)
     return interview_out(db, interview)
+
+
+@router.get("/interviews/coach")
+def interview_coach_plan(user: User = Depends(student_only), db: Session = Depends(get_db)):
+    from app.services.intelligence import interview_coach
+
+    return interview_coach(db, user)
 
 
 @router.get("/interviews")

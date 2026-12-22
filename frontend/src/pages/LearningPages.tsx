@@ -108,6 +108,7 @@ export function InterviewsPage() {
     queryKey: ['interview-categories'], queryFn: platform.interviewCategories,
   });
   const { data: history } = useQuery({ queryKey: ['interviews'], queryFn: platform.interviews });
+  const { data: coach } = useQuery({ queryKey: ['interview-coach'], queryFn: platform.interviewCoach });
 
   const start = useMutation({
     mutationFn: () => platform.startInterview(category, difficulty),
@@ -120,6 +121,17 @@ export function InterviewsPage() {
       <PageHeader title="Interview Practice"
         subtitle="Rubric-scored mock interviews. Coding answers are judged by test cases in a sandbox, not by opinion alone." />
       {notice && <Notice tone="error">{notice}</Notice>}
+      {coach && coach.sessions > 0 && (
+        <section className="card" aria-label="Interview coach plan">
+          <h2 className="font-semibold">Interview coach plan</h2>
+          <p className="text-xs text-slate-500">Engine: local-deterministic-nlp · rubric-based, explainable scoring.</p>
+          <ul className="mt-2 list-disc pl-5 text-sm">
+            {(coach.preparation_plan ?? []).map((item: any) => (
+              <li key={item.focus}><strong>{item.focus}:</strong> {item.action} <span className="text-slate-500">({item.why})</span></li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {!interview || interview.status === 'completed' ? (
         <section className="card">
@@ -170,6 +182,16 @@ export function InterviewsPage() {
                     <p className="mt-1 text-slate-500">
                       Missing concepts: {(question.evaluation.missing_concepts as string[]).join(', ')}
                     </p>
+                  )}
+                  {Array.isArray(question.evaluation.follow_up_questions) && (
+                    <ul className="mt-2 list-disc pl-5 text-slate-600">
+                      {(question.evaluation.follow_up_questions as string[]).map((f) => <li key={f}>{f}</li>)}
+                    </ul>
+                  )}
+                  {Array.isArray(question.evaluation.improvement_suggestions) && (
+                    <ul className="mt-1 list-disc pl-5 text-slate-500">
+                      {(question.evaluation.improvement_suggestions as string[]).map((s) => <li key={s}>{s}</li>)}
+                    </ul>
                   )}
                 </div>
               ) : (
