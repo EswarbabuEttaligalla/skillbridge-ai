@@ -72,3 +72,17 @@ def test_semantic_match_never_verifies_proficiency():
     assert all(s["evidence_type"] == "RESUME_MENTIONED" for s in parsed["skills"])
     report = SemanticMatcher().match_requirements(parsed, ["REST APIs"], [])
     assert "not verified proficiency" in report["semantic_note"]
+
+
+def test_semantic_failure_falls_back_to_deterministic(monkeypatch):
+    import app.services.resume as resume_svc
+
+    class Boom:
+        def match_requirements(self, *a):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(resume_svc, "SemanticMatcher", Boom)
+    report = _report("Required: Python, FastAPI, SQL, Docker")
+    assert report["engine"] == "local-deterministic-fallback"
+    assert report["required_skill_coverage_percent"] == 75
+    assert report["semantic_required_coverage_percent"] == 75

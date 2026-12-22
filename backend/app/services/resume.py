@@ -293,7 +293,17 @@ def compare_resume_to_job(parsed: dict, analysis: dict, job: dict) -> dict:
         suggestions.append(
             "The job mentions education requirements but your resume has no clear Education section."
         )
-    semantic = SemanticMatcher().match_requirements(parsed, sorted(required), sorted(preferred))
+    try:
+        semantic = SemanticMatcher().match_requirements(parsed, sorted(required), sorted(preferred))
+    except Exception:  # semantic layer must never break deterministic compare
+        semantic = {
+            "engine": "local-deterministic-fallback",
+            "semantic_required_coverage_percent": coverage,
+            "semantic_preferred_coverage_percent": preferred_coverage,
+            "match_explanations": [],
+            "semantic_note": "Semantic matching unavailable; exact deterministic "
+            "coverage shown. It is not verified proficiency.",
+        }
     return {
         **semantic,
         "required_skill_coverage_percent": coverage,
