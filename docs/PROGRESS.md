@@ -494,3 +494,11 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   related-skill graph, per-requirement explanations, required/preferred
   preserved, exact coverage unchanged, frontend semantic panel.
   Benchmark: 9.98ms/comparison, 36MB RSS. No deployment performed.
+
+## Zero-cost AI transformation Phases 2-6 (22 Dec 2026)
+- P2 mentor e47b51d, P3 interview coach 318d145, P4 teammate matching
+  74426e1, P5 adaptive learning 416bc96, P6 community intelligence
+  9b6aa80. Engine local-deterministic-nlp; no paid APIs, no neural model
+  in production, no migrations/env vars. Docs: AI_ARCHITECTURE.md,
+  AI_IMPLEMENTATION_REPORT.md, AI_EVALUATION_REPORT.md.
+- Not deployed by this work; deployment is Eswar's separate authorisation.
