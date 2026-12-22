@@ -144,11 +144,17 @@ def join_institution(
     existing = svc.memberships_of(db, user.id)
     if existing:
         if existing[0].institution_id == institution.id:
+            existing[0].affiliation_status = "verified"
+            svc.audit(db, user.id, "institution.join", str(institution.id))
+            db.commit()
             return svc.profile_payload(db, user)
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "You already belong to another institution; contact your college to change it",
-        )
+        if existing[0].affiliation_status == "verified":
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "You already belong to another institution; contact your college to change it",
+            )
+        db.delete(existing[0])
+        db.flush()
     svc.join_institution(db, user, institution)
     svc.audit(db, user.id, "institution.join", str(institution.id))
     db.commit()

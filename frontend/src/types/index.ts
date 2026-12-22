@@ -44,6 +44,7 @@ export interface StudentProfile {
   profile_photo_url: string | null;
   institution_id: string | null;
   institution_name: string | null;
+  affiliation_status: string | null;
   department_id: string | null;
   department_name: string | null;
   profile_completeness: number;

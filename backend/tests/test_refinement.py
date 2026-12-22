@@ -183,5 +183,7 @@ def test_production_config_fails_fast():
         jwt_secret="x" * 40,
         cookie_secure=True,
         expose_dev_tokens=False,
+        frontend_url="https://skillbridge.example.com",
+        _env_file=None,
     )
     assert ok.environment == "production"

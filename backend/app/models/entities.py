@@ -74,6 +74,17 @@ class Institution(Base, TimestampMixin):
     city: Mapped[str | None] = mapped_column(String(120))
     state: Mapped[str | None] = mapped_column(String(120))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # College-directory fields (ecosystem Phase 1). Existing institutions
+    # are directory-approved; new ones enter via request + admin approval.
+    university: Mapped[str | None] = mapped_column(String(240))
+    country: Mapped[str | None] = mapped_column(String(120))
+    institution_type: Mapped[str | None] = mapped_column(String(80))
+    website_url: Mapped[str | None] = mapped_column(String(500))
+    logo_url: Mapped[str | None] = mapped_column(String(500))
+    description: Mapped[str | None] = mapped_column(Text)
+    directory_status: Mapped[str] = mapped_column(
+        String(20), default="approved", server_default="approved", index=True, nullable=False
+    )
 
     departments: Mapped[list["Department"]] = relationship(
         back_populates="institution", cascade="all, delete-orphan"
@@ -115,6 +126,12 @@ class InstitutionMembership(Base, TimestampMixin):
         ForeignKey("departments.id", ondelete="SET NULL"), index=True
     )
     role_in_institution: Mapped[Role] = mapped_column(Enum(Role), nullable=False)
+    # selected (self-chosen, unverified) | pending (verification requested)
+    # | verified (join code or staff approval). Existing/staff memberships
+    # default to verified; selecting a college never auto-verifies.
+    affiliation_status: Mapped[str] = mapped_column(
+        String(20), default="verified", server_default="verified", index=True, nullable=False
+    )
 
     user: Mapped[User] = relationship(back_populates="memberships")
     institution: Mapped[Institution] = relationship(back_populates="memberships")

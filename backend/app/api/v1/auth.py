@@ -116,6 +116,14 @@ def register(payload: RegisterIn, response: Response, db: Session = Depends(get_
             db.rollback()
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown institution join code")
         svc.join_institution(db, user, institution)
+    elif payload.institution_id:
+        from app.models.entities import Institution
+
+        institution = db.get(Institution, payload.institution_id)
+        if not institution or not institution.is_active or institution.directory_status != "approved":
+            db.rollback()
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown college")
+        svc.join_institution(db, user, institution, affiliation_status="selected")
     verification = svc.issue_auth_token(db, user, "verify_email", hours=48)
     get_email_service().send_verification_email(to=user.email, token=verification)
     svc.audit(db, user.id, "auth.register", str(user.id))

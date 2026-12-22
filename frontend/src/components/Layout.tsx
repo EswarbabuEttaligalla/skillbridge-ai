@@ -9,6 +9,7 @@ interface NavItem { to: string; label: string; phase?: string }
 const STUDENT_NAV: NavItem[] = [
   { to: '/', label: 'Dashboard' },
   { to: '/profile', label: 'My Profile' },
+  { to: '/colleges', label: 'Colleges' },
   { to: '/resume', label: 'Resume Intelligence' },
   { to: '/skills', label: 'My Skills' },
   { to: '/careers', label: 'Career Explorer' },

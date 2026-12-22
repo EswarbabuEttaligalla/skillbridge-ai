@@ -9,6 +9,8 @@ import { Logo } from '../components/Layout';
 import { api } from '../api/client';
 import { Notice, PasswordField } from '../components/ui';
 import { accountService } from '../api/services';
+import { CollegePicker } from './EcosystemPages';
+import type { College } from '../api/ecosystem';
 
 function Shell({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
   return (
@@ -83,6 +85,7 @@ export function RegisterPage() {
   const { user, register: registerAccount } = useAuth();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
+  const [college, setCollege] = useState<College | null>(null);
   const { register, handleSubmit, formState: { errors, isSubmitting } } =
     useForm<RegisterForm>({ resolver: zodResolver(registerSchema) });
   if (user) return <Navigate to="/" replace />;
@@ -95,6 +98,7 @@ export function RegisterPage() {
           await registerAccount({
             full_name: values.full_name, email: values.email, password: values.password,
             institution_code: values.institution_code?.trim() || undefined,
+            institution_id: college?.id,
           });
           navigate('/profile');
         } catch (e) { setError(e instanceof Error ? e.message : 'Registration failed'); }
@@ -115,9 +119,13 @@ export function RegisterPage() {
         <PasswordField id="confirm_password" label="Confirm password" autoComplete="new-password"
           registration={register('confirm_password')} error={errors.confirm_password?.message} />
         <div>
-          <label className="label" htmlFor="institution_code">Institution join code <span className="font-normal text-slate-400">(optional)</span></label>
+          <label className="label">Your college <span className="font-normal text-slate-400">(optional)</span></label>
+          <CollegePicker selected={college} onSelect={setCollege} />
+          <p className="mt-1 text-xs text-slate-400">Search and select your college. This links your affiliation as unverified until your college confirms it.</p>
+        </div>
+        <div>
+          <label className="label" htmlFor="institution_code">College join code <span className="font-normal text-slate-400">(optional, verifies instantly)</span></label>
           <input id="institution_code" className="input" placeholder="e.g. SB-1A2B3C4D" {...register('institution_code')} />
-          <p className="mt-1 text-xs text-slate-400">Ask your placement cell for this join code. You can also add it later from your dashboard.</p>
         </div>
         {error && <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">{error}</p>}
         <button className="btn-primary w-full" disabled={isSubmitting}>

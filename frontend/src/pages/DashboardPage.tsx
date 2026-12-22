@@ -6,6 +6,8 @@ import { profileService, studentService } from '../api/services';
 import { platform } from '../api/platform';
 import { Notice, PageHeader } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { CollegePicker } from './EcosystemPages';
+import { eco, type College } from '../api/ecosystem';
 
 
 function CompletenessRing({ value }: { value: number }) {
@@ -38,7 +40,9 @@ function StudentDashboard() {
   if (error || !profile) return <p role="alert" className="card text-red-700">Could not load your profile. Please refresh.</p>;
 
   const nextSteps: string[] = [];
-  if (!profile.institution_name) nextSteps.push('Link your college with the join code from your placement cell (form below).');
+  if (!profile.institution_name) nextSteps.push('Find and select your college below — no join code needed.');
+  if (profile.institution_name && profile.affiliation_status !== 'verified')
+    nextSteps.push(`Your ${profile.institution_name} affiliation is ${profile.affiliation_status ?? 'unverified'} — request verification or enter a join code from the Colleges page.`);
   if (!profile.primary_target_role) nextSteps.push('Choose your primary target career role in your profile.');
   if (!profile.weekly_study_hours) nextSteps.push('Tell us how many hours a week you can study, so your future roadmap is realistic.');
   if (!profile.graduation_year) nextSteps.push('Add your graduation year.');
@@ -166,30 +170,51 @@ export default function DashboardPage() {
 
 function JoinInstitutionCard() {
   const queryClient = useQueryClient();
+  const [college, setCollege] = useState<College | null>(null);
   const [code, setCode] = useState('');
   const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['my-profile'] });
   return (
     <div className="card">
-      <h2 className="font-semibold">Link your college</h2>
+      <h2 className="font-semibold">Find your college</h2>
       <p className="mt-1 text-sm text-slate-500">
-        Enter the join code from your placement cell so your college can support your preparation.
+        Search and select your college to join its student community. Your affiliation stays
+        unverified until your college confirms it — a join code is optional.
       </p>
-      <form className="mt-4 flex flex-wrap gap-3" onSubmit={async (e) => {
-        e.preventDefault(); setBusy(true); setMessage(null);
-        try {
-          await profileService.joinInstitution(code.trim());
-          setMessage({ tone: 'success', text: 'College linked successfully.' });
-          queryClient.invalidateQueries({ queryKey: ['my-profile'] });
-        } catch (err) {
-          setMessage({ tone: 'error', text: err instanceof Error ? err.message : 'Could not join' });
-        } finally { setBusy(false); }
-      }}>
-        <label className="sr-only" htmlFor="join-code">Institution join code</label>
-        <input id="join-code" required className="input max-w-[220px]" placeholder="SB-XXXXXXXX"
-          value={code} onChange={(e) => setCode(e.target.value)} />
-        <button className="btn-primary" disabled={busy}>{busy ? 'Linking…' : 'Link college'}</button>
-      </form>
+      <div className="mt-4 space-y-3">
+        <CollegePicker selected={college} onSelect={setCollege} />
+        <button type="button" className="btn-primary" disabled={!college || busy}
+          onClick={async () => {
+            if (!college) return;
+            setBusy(true); setMessage(null);
+            try {
+              await eco.selectCollege(college.id);
+              setMessage({ tone: 'success', text: 'College selected. Request verification from the Colleges page when ready.' });
+              refresh();
+            } catch (err) {
+              setMessage({ tone: 'error', text: err instanceof Error ? err.message : 'Could not select college' });
+            } finally { setBusy(false); }
+          }}>{busy ? 'Selecting…' : 'Select this college'}</button>
+        <form className="flex flex-wrap gap-3" onSubmit={async (e) => {
+          e.preventDefault(); setBusy(true); setMessage(null);
+          try {
+            await profileService.joinInstitution(code.trim());
+            setMessage({ tone: 'success', text: 'College linked and verified with your join code.' });
+            refresh();
+          } catch (err) {
+            setMessage({ tone: 'error', text: err instanceof Error ? err.message : 'Could not join' });
+          } finally { setBusy(false); }
+        }}>
+          <label className="sr-only" htmlFor="join-code">College join code (optional)</label>
+          <input id="join-code" className="input max-w-[220px]" placeholder="Join code (optional)"
+            value={code} onChange={(e) => setCode(e.target.value)} />
+          <button className="btn-secondary" disabled={busy || !code.trim()}>Verify with code</button>
+        </form>
+        <Link to="/colleges" className="text-sm font-semibold text-indigo-600">
+          Browse colleges or request a missing one →
+        </Link>
+      </div>
       {message && <div className="mt-3"><Notice tone={message.tone}>{message.text}</Notice></div>}
     </div>
   );

@@ -4,6 +4,7 @@ from app.api.v1 import (
     analytics,
     assistant,
     auth,
+    ecosystem,
     institutions,
     learning,
     resumes,
@@ -22,3 +23,4 @@ api_router.include_router(skills.router)
 api_router.include_router(learning.router)
 api_router.include_router(assistant.router)
 api_router.include_router(analytics.router)
+api_router.include_router(ecosystem.router)

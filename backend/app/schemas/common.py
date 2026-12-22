@@ -59,6 +59,9 @@ class RegisterIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=160)
     # Institution join code (legacy field name kept for compatibility).
     institution_code: str | None = Field(default=None, max_length=40)
+    # Directory-selected college: creates a *selected* (unverified)
+    # affiliation. Ignored when a valid join code is supplied.
+    institution_id: uuid.UUID | None = None
 
 
 class LoginIn(BaseModel):
@@ -135,6 +138,7 @@ class ProfileOut(BaseModel):
     profile_photo_url: str | None
     institution_id: uuid.UUID | None = None
     institution_name: str | None = None
+    affiliation_status: str | None = None
     department_id: uuid.UUID | None = None
     department_name: str | None = None
     profile_completeness: int  # 0-100, computed from real filled fields

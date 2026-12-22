@@ -6,7 +6,7 @@ interface AuthState {
   user: User | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<User>;
-  register: (input: { email: string; password: string; full_name: string; institution_code?: string }) => Promise<TokenResponse>;
+  register: (input: { email: string; password: string; full_name: string; institution_code?: string; institution_id?: string }) => Promise<TokenResponse>;
   logout: () => Promise<void>;
 }
 
@@ -33,7 +33,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return body.user;
   }, []);
 
-  const register = useCallback(async (input: { email: string; password: string; full_name: string; institution_code?: string }) => {
+  const register = useCallback(async (input: { email: string; password: string; full_name: string; institution_code?: string; institution_id?: string }) => {
     const body = await api<TokenResponse>('/auth/register', {
       method: 'POST', body: JSON.stringify(input),
     }, false);

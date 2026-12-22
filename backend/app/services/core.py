@@ -70,7 +70,11 @@ def create_user(db: Session, *, email: str, password: str, full_name: str, role:
 
 
 def join_institution(
-    db: Session, user: User, institution: Institution, department_id: uuid.UUID | None = None
+    db: Session,
+    user: User,
+    institution: Institution,
+    department_id: uuid.UUID | None = None,
+    affiliation_status: str = "verified",
 ) -> InstitutionMembership:
     if department_id:
         dept = db.get(Department, department_id)
@@ -83,6 +87,7 @@ def join_institution(
         institution_id=institution.id,
         department_id=department_id,
         role_in_institution=user.role,
+        affiliation_status=affiliation_status,
     )
     db.add(membership)
     db.flush()
@@ -102,7 +107,12 @@ def can_view_student(db: Session, viewer: User, student_id: uuid.UUID) -> bool:
         return True
     if viewer.role not in (Role.placement_officer, Role.college_admin):
         return False
-    return bool(institution_ids_of(db, viewer.id) & institution_ids_of(db, student_id))
+    # Staff see a student's private record only for verified affiliations;
+    # selected/pending students appear in the verification queue instead.
+    verified = {
+        m.institution_id for m in memberships_of(db, student_id) if m.affiliation_status == "verified"
+    }
+    return bool(institution_ids_of(db, viewer.id) & verified)
 
 
 def can_manage_institution(db: Session, user: User, institution_id: uuid.UUID) -> bool:
@@ -314,6 +324,7 @@ def profile_payload(db: Session, user: User) -> dict:
         "profile_photo_url": profile.profile_photo_url,
         "institution_id": institution.id if institution else None,
         "institution_name": institution.name if institution else None,
+        "affiliation_status": first.affiliation_status if first else None,
         "department_id": department.id if department else None,
         "department_name": department.name if department else None,
         "profile_completeness": profile_completeness(profile, bool(first)),

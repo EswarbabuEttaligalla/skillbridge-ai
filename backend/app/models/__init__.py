@@ -1,3 +1,4 @@
+from app.models import ecosystem  # noqa: F401,E402
 from app.models.entities import (  # noqa: F401
     AuditLog,
     AuthToken,

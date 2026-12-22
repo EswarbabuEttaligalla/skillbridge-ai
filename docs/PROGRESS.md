@@ -352,3 +352,22 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
 - New `backend/tests/test_redis_config.py` asserts client construction
   from `REDIS_URL` with timeouts. Ruff clean; targeted tests passed.
 - Existing `REDIS_URL` GitHub secret confirmed present (name only).
+
+## 22 Dec 2026 — Ecosystem Phase 1: college discovery (audit in ECOSYSTEM_AUDIT_PLAN.md)
+
+- Implemented: college directory fields (university/country/type/website/
+  logo/description/directory_status), public search/autocomplete
+  `GET /colleges`, detail, select college (affiliation `selected`, never
+  auto-verified), request verification (`pending`), staff/platform
+  approval queue, optional join code still verifies instantly,
+  missing-college requests + platform-admin approval, registration college
+  picker, dashboard onboarding redesign, Colleges list/detail pages.
+  Staff private-record visibility now requires verified affiliation.
+- Migration `c1e5a001` (additive; SQLite upgrade/downgrade/upgrade cycle
+  verified; Postgres via CI/Render startup). Notifications tables included
+  (used by ecosystem events).
+- Tests: backend ecosystem colleges 3 passed; auth/RBAC/refinement suite
+  24 passed + 1 pre-existing production-config test updated for the new
+  FRONTEND_URL requirement (4 passed on rerun); Ruff clean; frontend
+  typecheck clean, 5 tests passed, production build passed.
+- Live-tested: not yet (deploys from main after push; verify /health).
