@@ -320,3 +320,19 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   21 Dec 2026 (PostgreSQL 18.7, head `b74d8d6fa272`, 29 tables verified);
   CI run 50788766731 fully green. A `REDIS_URL` Actions secret exists
   (value unseen, provider unconfirmed), not yet live-tested.
+
+## 22 Dec 2026 — Supabase S3 live test passed; Render preparation
+
+- Supabase S3 live test passed (GitHub Actions run 50969871531): upload,
+  download hash-match, delete and delete-verification against the private
+  `resumes` bucket. Supabase S3 is now live-tested. Upstash Redis database
+  created by Eswar (app-level Redis use not yet live-tested).
+- Render Free preparation: `docs/RENDER_DEPLOYMENT_CHECKLIST.md` (exact
+  service settings, required vs optional env vars, provider value sources,
+  first-deploy sequence). Two deployment fixes applied: Dockerfile binds
+  `${PORT:-8000}` (Render injects `PORT`, default 10000) and
+  `backend/.dockerignore` added so local venv/test DBs/`.env`/private
+  storage cannot be baked into the image. `CELERY_ENABLED=false`
+  (synchronous resume processing) and `SANDBOX_MODE=disabled` confirmed
+  supported by code and tests. Nothing deployed yet; Brevo values still
+  to obtain, Vercel URL still needed for `CORS_ORIGINS`/`FRONTEND_URL`.
