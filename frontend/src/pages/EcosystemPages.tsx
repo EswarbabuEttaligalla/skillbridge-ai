@@ -1305,3 +1305,98 @@ export function EventDetailPage() {
     </div>
   );
 }
+
+import { messaging } from '../api/ecosystem';
+
+export function MessagesPage() {
+  const { data, isLoading } = useQuery({
+    queryKey: ['conversations'], queryFn: messaging.conversations, refetchInterval: 15000,
+  });
+  return (
+    <div className="max-w-3xl space-y-6">
+      <PageHeader title="Messages"
+        subtitle="Direct messages with your connections. Updates refresh automatically." />
+      {isLoading ? <p className="text-slate-500">Loading conversations…</p>
+        : !data?.items.length ? (
+          <EmptyState title="No conversations yet">
+            Connect with a student from Discover, then message them from their profile.
+          </EmptyState>
+        ) : (
+          <ul className="space-y-2">
+            {data.items.map((c) => (
+              <li key={c.conversation_id}>
+                <Link to={`/messages/${c.student?.user_id}`}
+                  className="card flex items-center justify-between gap-3 !py-3 hover:border-indigo-200">
+                  <div className="min-w-0">
+                    <p className="font-medium">{c.student?.name ?? 'Student'}
+                      {c.student?.college ? <span className="text-slate-400"> · {c.student.college}</span> : null}</p>
+                    <p className="truncate text-sm text-slate-500">{c.last_message ?? 'Say hello'}</p>
+                  </div>
+                  {c.unread > 0 && (
+                    <span className="shrink-0 rounded-full bg-indigo-600 px-2 py-0.5 text-xs font-bold text-white">
+                      {c.unread}</span>
+                  )}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+    </div>
+  );
+}
+
+export function ConversationPage() {
+  const { userId = '' } = useParams();
+  const queryClient = useQueryClient();
+  const [body, setBody] = useState('');
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['messages', userId], queryFn: () => messaging.history(userId),
+    refetchInterval: 8000,
+  });
+  if (isLoading) return <p className="text-slate-500">Loading conversation…</p>;
+  if (error || !data) {
+    return <p role="alert" className="card text-red-700">
+      You can only message students you are connected with.</p>;
+  }
+  return (
+    <div className="mx-auto max-w-2xl space-y-4">
+      <PageHeader title={data.student?.name ?? 'Conversation'}
+        subtitle={data.student?.college ?? undefined} />
+      <section className="card flex max-h-[60vh] flex-col gap-2 overflow-y-auto" aria-live="polite">
+        {!data.messages.length && <p className="text-sm text-slate-500">No messages yet. Say hello!</p>}
+        {data.messages.map((m) => (
+          <div key={m.id} className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-sm ${
+            m.is_mine ? 'self-end bg-indigo-600 text-white' : 'self-start bg-slate-100 text-slate-800'}`}>
+            <p className="whitespace-pre-wrap">{m.body}</p>
+            <p className={`mt-0.5 text-[11px] ${m.is_mine ? 'text-indigo-200' : 'text-slate-400'}`}>
+              {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+          </div>
+        ))}
+      </section>
+      <form className="flex gap-2" onSubmit={async (e) => {
+        e.preventDefault();
+        if (!body.trim()) return;
+        await messaging.send(userId, body.trim());
+        setBody('');
+        queryClient.invalidateQueries({ queryKey: ['messages', userId] });
+        queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      }}>
+        <input className="input flex-1" placeholder="Write a message…" aria-label="Message"
+          value={body} onChange={(e) => setBody(e.target.value)} />
+        <button type="submit" className="btn-primary" disabled={!body.trim()}>Send</button>
+      </form>
+      <div className="flex gap-2">
+        <button type="button" className="btn-secondary !py-1.5" onClick={() => {
+          const reason = window.prompt('Why are you reporting this conversation?');
+          if (reason) network.report('user', userId, reason);
+        }}>Report</button>
+        <button type="button" className="btn-secondary !py-1.5 text-red-600" onClick={async () => {
+          if (window.confirm('Block this student?')) {
+            await network.block(userId);
+            queryClient.invalidateQueries({ queryKey: ['conversations'] });
+          }
+        }}>Block</button>
+      </div>
+    </div>
+  );
+}

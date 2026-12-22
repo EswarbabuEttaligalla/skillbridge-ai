@@ -347,3 +347,28 @@ def test_events_community_vs_official_registration(client, admin_headers):
     assert listed and listed[0]["my_registration"] == "registered"
     verified = client.post(f"/api/v1/events/{event['id']}/verify", headers=admin_headers, json={})
     assert verified.json()["verification_status"] == "official"
+
+
+def test_direct_messaging_requires_connection(client):
+    a = register_student(client, email="msg-a@example.com", name="Msg A")
+    b = register_student(client, email="msg-b@example.com", name="Msg B")
+    ha, hb = auth_headers(a), auth_headers(b)
+    bid = client.get("/api/v1/discover/students", headers=ha, params={"q": "Msg B"}).json()["items"][0][
+        "user_id"
+    ]
+    # Not connected yet: messaging forbidden (spam protection).
+    assert client.post(f"/api/v1/messages/{bid}", headers=ha, json={"body": "Hi"}).status_code == 403
+    cid = client.post(f"/api/v1/connections/{bid}", headers=ha, json={}).json()["id"]
+    client.post(f"/api/v1/connections/{cid}/respond", headers=hb, json={"approve": True})
+    assert (
+        client.post(
+            f"/api/v1/messages/{bid}", headers=ha, json={"body": "Hi! Want to build a project together?"}
+        ).status_code
+        == 201
+    )
+    convs = client.get("/api/v1/messages/conversations", headers=hb).json()
+    assert convs["unread"] == 1
+    history = client.get(f"/api/v1/messages/{convs['items'][0]['student']['user_id']}", headers=hb).json()
+    assert len(history["messages"]) == 1
+    # Reading clears unread.
+    assert client.get("/api/v1/messages/conversations", headers=hb).json()["unread"] == 0

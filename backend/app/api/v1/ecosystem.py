@@ -2224,3 +2224,134 @@ def save_event(event_id: uuid.UUID, user: User = Depends(student_only), db: Sess
         saved = True
     db.commit()
     return {"is_saved": saved}
+
+
+# ------------------------------------------------------------ direct messages
+from app.models.ecosystem import DirectConversation, DirectMessage  # noqa: E402
+
+
+def _conversation_for(db: Session, user: User, other_id: uuid.UUID) -> DirectConversation:
+    if not are_connected(db, user.id, other_id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You can only message students you are connected with")
+    if is_blocked(db, user.id, other_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Student not found")
+    conv = db.scalar(
+        select(DirectConversation).where(DirectConversation.pair_key == pair_key(user.id, other_id))
+    )
+    if not conv:
+        conv = DirectConversation(user_a_id=user.id, user_b_id=other_id, pair_key=pair_key(user.id, other_id))
+        db.add(conv)
+        db.flush()
+    return conv
+
+
+@router.get("/messages/conversations")
+def list_conversations(user: User = Depends(student_only), db: Session = Depends(get_db)):
+    convs = db.scalars(
+        select(DirectConversation).where(
+            or_(
+                DirectConversation.user_a_id == user.id,
+                DirectConversation.user_b_id == user.id,
+            )
+        )
+    )
+    out = []
+    total_unread = 0
+    for conv in convs:
+        other_id = conv.user_b_id if conv.user_a_id == user.id else conv.user_a_id
+        last = db.scalar(
+            select(DirectMessage)
+            .where(DirectMessage.conversation_id == conv.id)
+            .order_by(DirectMessage.created_at.desc())
+            .limit(1)
+        )
+        unread = (
+            db.scalar(
+                select(func.count())
+                .select_from(DirectMessage)
+                .where(
+                    DirectMessage.conversation_id == conv.id,
+                    DirectMessage.sender_id != user.id,
+                    DirectMessage.read_at.is_(None),
+                )
+            )
+            or 0
+        )
+        total_unread += unread
+        other = db.get(User, other_id)
+        out.append(
+            {
+                "conversation_id": conv.id,
+                "student": public_profile(db, user, other) if other else None,
+                "last_message": last.body if last else None,
+                "last_at": last.created_at if last else conv.created_at,
+                "unread": unread,
+            }
+        )
+    out.sort(key=lambda x: x["last_at"], reverse=True)
+    return {"unread": total_unread, "items": out}
+
+
+@router.get("/messages/{other_id}")
+def message_history(other_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    _student_or_404(db, other_id)
+    conv = _conversation_for(db, user, other_id)
+    db.commit()
+    rows = db.scalars(
+        select(DirectMessage)
+        .where(DirectMessage.conversation_id == conv.id)
+        .order_by(DirectMessage.created_at)
+        .limit(200)
+    )
+    messages = []
+    now = datetime.now(UTC)
+    for m in rows:
+        if m.sender_id != user.id and m.read_at is None:
+            m.read_at = now
+        messages.append(
+            {
+                "id": m.id,
+                "sender_id": m.sender_id,
+                "body": m.body,
+                "is_mine": m.sender_id == user.id,
+                "created_at": m.created_at,
+            }
+        )
+    db.commit()
+    other = db.get(User, other_id)
+    return {
+        "student": public_profile(db, user, other) if other else None,
+        "messages": messages,
+    }
+
+
+class MessageIn(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+@router.post(
+    "/messages/{other_id}",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(auth_rate_limit)],
+)
+def send_message(
+    other_id: uuid.UUID,
+    payload: MessageIn,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+):
+    _student_or_404(db, other_id)
+    conv = _conversation_for(db, user, other_id)
+    m = DirectMessage(conversation_id=conv.id, sender_id=user.id, body=payload.body.strip())
+    db.add(m)
+    notify(
+        db,
+        other_id,
+        "message",
+        "New message",
+        f"{user.full_name} sent you a message.",
+        f"/messages/{user.id}",
+    )
+    db.commit()
+    db.refresh(m)
+    return {"id": m.id, "body": m.body, "created_at": m.created_at}

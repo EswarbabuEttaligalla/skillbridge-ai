@@ -17,6 +17,7 @@ const STUDENT_NAV: NavItem[] = [
   { to: '/communities', label: 'Communities' },
   { to: '/study-groups', label: 'Study Groups' },
   { to: '/events', label: 'Events & Opportunities' },
+  { to: '/messages', label: 'Messages' },
   { to: '/resume', label: 'Resume Intelligence' },
   { to: '/skills', label: 'My Skills' },
   { to: '/careers', label: 'Career Explorer' },

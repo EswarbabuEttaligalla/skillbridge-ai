@@ -428,3 +428,12 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   Migration `c1e5a007`.
 - Tests: events backend test passed; Ruff clean; frontend typecheck
   clean, 5 tests passed.
+
+## Ecosystem Phase 8 — direct messaging
+- Connection-only DMs (spam protection), conversation list with unread
+  counts, history with read receipts, rate-limited sends, block/report.
+  Polling refresh (8-15s) instead of websockets — free-tier honest
+  equivalent. Notifications/preferences shipped in Phase 3.
+  Migration `c1e5a008`.
+- Tests: messaging backend test passed; Ruff clean; frontend typecheck
+  clean, 5 tests passed.

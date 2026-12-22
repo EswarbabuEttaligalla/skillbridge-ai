@@ -195,3 +195,18 @@ export const events = {
   cancel: (id: string) => api(`/events/${id}/register`, { method: 'DELETE' }),
   save: (id: string) => api<{ is_saved: boolean }>(`/events/${id}/save`, { method: 'POST', body: '{}' }),
 };
+
+export interface ConversationItem {
+  conversation_id: string; student: PublicStudent | null;
+  last_message: string | null; last_at: string; unread: number;
+}
+export interface DirectMessage {
+  id: string; sender_id: string; body: string; is_mine: boolean; created_at: string;
+}
+
+export const messaging = {
+  conversations: () => api<{ unread: number; items: ConversationItem[] }>('/messages/conversations'),
+  history: (id: string) => api<{ student: PublicStudent | null; messages: DirectMessage[] }>(`/messages/${id}`),
+  send: (id: string, body: string) =>
+    api(`/messages/${id}`, { method: 'POST', body: JSON.stringify({ body }) }),
+};
