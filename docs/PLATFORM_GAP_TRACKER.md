@@ -37,5 +37,5 @@ Status key: FIXED (implemented+tested) · OPEN (with reason) · MANUAL (Eswar ac
 | H4 | HIGH | Sandbox could run in production if env lost | FIXED — production fail-fast requires SANDBOX_MODE=disabled; CORS * rejected |
 | H5 | HIGH | ProfilePage hooks-order crash on direct load | FIXED |
 | H6 | MEDIUM | CSV formula injection in staff export | FIXED — cell escaping |
-| M1 | MEDIUM | Private study-group invite dead end; private content visibility; block enforcement gaps; DM history cap | OPEN — documented in SECURITY_AND_PERMISSION_AUDIT.md |
-| M2 | MEDIUM | Assessment/interview resume UI; silent frontend error states | OPEN — documented |
+| M1 | MEDIUM | Private study-group invite dead end; private content visibility; block enforcement gaps; DM history cap | FIXED — accept-invite endpoint, members-only detail, block removes follows/hides conversations/blocks comment+upvote+bookmark, DM limit/offset pagination with has_more, comment moderation endpoint, auth-token invalidation on reissue, interview answer locking |
+| M2 | MEDIUM | Assessment/interview resume UI; silent frontend error states | PARTIAL — Resume buttons for in-progress assessments/interviews; unblock/invite/accept-invite clients wired; systematic error-state pass across all ecosystem pages remains |
