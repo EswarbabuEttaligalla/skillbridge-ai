@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,6 +10,7 @@ from app.db.session import get_db
 from app.models.entities import Role, User
 from app.models.platform import Conversation, Message
 from app.schemas.platform import ChatIn, ConversationIn
+from app.services.intelligence import mentor_answer, mentor_plan
 from app.services.rag import answer_question
 
 router = APIRouter(tags=["assistant"])
@@ -114,3 +116,19 @@ def chat(
         "note": result.get("note"),
         "conversation": _conversation_out(db, conversation, with_messages=True),
     }
+
+
+class MentorAskIn(BaseModel):
+    question: str = Field(min_length=2, max_length=1000)
+    history: list[str] = Field(default_factory=list, max_length=6)
+
+
+@router.get("/assistant/mentor")
+def mentor(user: User = Depends(student_only), db: Session = Depends(get_db)):
+    """Phase 2 career mentor: provenance-labelled facts + weekly plan."""
+    return mentor_plan(db, user)
+
+
+@router.post("/assistant/mentor/ask")
+def mentor_ask(payload: MentorAskIn, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    return mentor_answer(db, user, payload.question, payload.history)

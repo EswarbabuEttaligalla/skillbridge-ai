@@ -17,6 +17,9 @@ export default function AssistantPage() {
   const [message, setMessage] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
 
+  const { data: mentor, isLoading: mentorLoading, isError: mentorError } = useQuery({
+    queryKey: ['mentor'], queryFn: platform.mentor,
+  });
   const { data: conversations } = useQuery({
     queryKey: ['conversations'], queryFn: platform.conversations,
   });
@@ -49,6 +52,25 @@ export default function AssistantPage() {
       <PageHeader title="AI Career Assistant"
         subtitle="Answers are grounded in your own profile, assessments, gaps, roadmap and the career catalogue — with citations. Other students' data is never retrieved." />
       {notice && <Notice tone="error">{notice}</Notice>}
+      <section className="card" aria-label="Career mentor plan">
+        <h2 className="font-semibold">Career mentor — this week</h2>
+        <p className="text-xs text-slate-500">Engine: local-deterministic-nlp (zero-cost, no external AI service). Verified facts, resume mentions and recommendations are labelled separately.</p>
+        {mentorLoading && <p className="mt-2 text-sm text-slate-500">Loading your mentor plan…</p>}
+        {mentorError && <p className="mt-2 text-sm text-red-600">Mentor plan unavailable right now.</p>}
+        {mentor && (
+          <div className="mt-3 space-y-2 text-sm">
+            <p>Target role: <strong>{mentor.target_role}</strong> · Verified coverage: <strong>{mentor.verified_facts?.coverage_percent ?? 0}%</strong> (preparation indicator)</p>
+            <ul className="list-disc pl-5">
+              {(mentor.weekly_plan ?? []).map((item: any) => (
+                <li key={item.day}><strong>{item.day}</strong> ({item.hours}h): {item.action}</li>
+              ))}
+            </ul>
+            {(mentor.project_recommendations ?? []).length > 0 && (
+              <p>Recommended projects: {mentor.project_recommendations.map((r: any) => r.title).join(', ')}</p>
+            )}
+          </div>
+        )}
+      </section>
       <div className="grid gap-5 lg:grid-cols-[280px_1fr]">
         <aside className="card h-fit">
           <div className="flex items-center justify-between gap-2">

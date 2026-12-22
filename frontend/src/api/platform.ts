@@ -177,6 +177,11 @@ export const platform = {
   recommendations: () => api<{ target_role: string; projects: ProjectRec[] }>('/projects/recommendations'),
   updateProject: (id: string, body: Record<string, unknown>) =>
     api<ProjectRec>(`/projects/${id}/mine`, { method: 'PUT', body: JSON.stringify(body) }),
+  mentor: () => api<Record<string, any>>('/assistant/mentor'),
+  mentorAsk: (question: string, history: string[] = []) =>
+    api<Record<string, any>>('/assistant/mentor/ask', {
+      method: 'POST', body: JSON.stringify({ question, history }),
+    }),
   conversations: () => api<Conversation[]>('/assistant/conversations'),
   createConversation: () => api<Conversation>('/assistant/conversations', { method: 'POST', body: '{}' }),
   conversation: (id: string) => api<Conversation>(`/assistant/conversations/${id}`),
