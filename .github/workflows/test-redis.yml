@@ -1,0 +1,105 @@
+name: Live-test Redis (Upstash)
+
+# Manual only. The connection URL comes exclusively from the REDIS_URL
+# GitHub Actions secret and is never printed (GitHub also masks secret
+# values in logs). The test uses one unique temporary key, verifies
+# PING/SET/GET/TTL/DELETE, and always cleans up, even on failure.
+# No existing application data is touched.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-redis
+  cancel-in-progress: false
+
+jobs:
+  live-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: PING, SET, GET, TTL, DELETE a unique temporary key
+        env:
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          import time
+          import uuid
+
+          url = os.environ.get("REDIS_URL", "").strip()
+          if not url:
+              sys.exit("REDIS_URL secret is not set. Add it in "
+                       "Settings -> Secrets and variables -> Actions.")
+          if not url.startswith("rediss://"):
+              sys.exit("REDIS_URL must use the TLS scheme rediss:// "
+                       "(Upstash). Update the secret and re-run.")
+
+          import redis
+
+          # Same client construction as the app (app/core/permissions.py),
+          # with slightly longer timeouts for a cold free-tier instance.
+          client = redis.Redis.from_url(
+              url,
+              socket_connect_timeout=5,
+              socket_timeout=5,
+              decode_responses=True,
+          )
+
+          key = f"skillbridge:live-test:{uuid.uuid4().hex}"
+          value = f"ok-{uuid.uuid4().hex}"
+          created = False
+          try:
+              last_error = None
+              for attempt in range(1, 4):
+                  try:
+                      if client.ping():
+                          print(f"PING OK (attempt {attempt}, TLS connection)")
+                          break
+                      last_error = "PING returned falsy"
+                  except Exception as exc:  # never print the URL/credentials
+                      last_error = type(exc).__name__
+                      if attempt < 3:
+                          time.sleep(3)
+              else:
+                  sys.exit(f"Redis connection/PING failed: {last_error}")
+
+              if not client.set(key, value, ex=60):
+                  sys.exit("SET failed for temporary key")
+              created = True
+              print("SET OK (unique temporary key, 60s expiry)")
+
+              if client.get(key) != value:
+                  sys.exit("GET verification failed: value mismatch")
+              print("GET OK (value matches)")
+
+              ttl = client.ttl(key)
+              if not (0 < ttl <= 60):
+                  sys.exit(f"TTL verification failed: unexpected TTL {ttl}")
+              print(f"TTL OK ({ttl}s remaining)")
+          finally:
+              if created:
+                  try:
+                      client.delete(key)
+                      print("Cleanup: temporary key deleted")
+                  except Exception as exc:
+                      print(f"Cleanup delete failed: {type(exc).__name__}")
+
+          if created and client.exists(key):
+              sys.exit("DELETE verification failed: key still exists")
+          if created:
+              print("DELETE verified (key no longer exists)")
+          print("Redis live test passed.")
+          PY

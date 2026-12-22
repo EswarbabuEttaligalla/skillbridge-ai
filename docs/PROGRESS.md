@@ -336,3 +336,19 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   (synchronous resume processing) and `SANDBOX_MODE=disabled` confirmed
   supported by code and tests. Nothing deployed yet; Brevo values still
   to obtain, Vercel URL still needed for `CORS_ORIGINS`/`FRONTEND_URL`.
+
+## 22 Dec 2026 — Secure Redis live-test workflow prepared
+
+- Backend Redis use confirmed: single `REDIS_URL` setting
+  (`backend/app/core/config.py`), redis-py `Redis.from_url` with 2s
+  timeouts (`backend/app/core/permissions.py`), used for rate limiting
+  when `RATE_LIMIT_BACKEND=redis`; `/ready` pings it in that mode.
+  Celery broker defaults to the same URL but stays disabled on free tier.
+- `.github/workflows/test-redis.yml`: manual `workflow_dispatch` only,
+  reads only `${{ secrets.REDIS_URL }}`, requires `rediss://` TLS,
+  PING (with retries) / SET unique temporary key with 60s expiry / GET
+  verify / TTL verify / DELETE / verify gone, cleanup in `finally`,
+  5-minute job timeout, no credentials or URL printed.
+- New `backend/tests/test_redis_config.py` asserts client construction
+  from `REDIS_URL` with timeouts. Ruff clean; targeted tests passed.
+- Existing `REDIS_URL` GitHub secret confirmed present (name only).
