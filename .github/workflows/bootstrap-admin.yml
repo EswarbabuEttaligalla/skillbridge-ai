@@ -44,6 +44,7 @@ jobs:
           JWT_SECRET: bootstrap-only-placeholder-secret-32chars
           COOKIE_SECURE: "true"
           FRONTEND_URL: https://skillbridge-ai-flax-zeta.vercel.app
+          SANDBOX_MODE: disabled
         run: |
           case "$DATABASE_URL" in
             postgresql+psycopg://*) ;;
