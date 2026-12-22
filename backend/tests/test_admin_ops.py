@@ -282,3 +282,64 @@ def test_bootstrap_refuses_second_admin(client, admin_headers, monkeypatch):
         assert svc.get_user_by_email(db, "plain@example.com").role == Role.student
     finally:
         db.close()
+
+
+def test_assessment_finish_requires_most_questions(client, admin_headers):
+    student = register_student(client, email="farm@example.com")
+    h = auth_headers(student)
+    attempt = client.post(
+        "/api/v1/assessments/attempts",
+        headers=h,
+        json={"category": "Python", "total_questions": 5},
+    ).json()
+    nxt = client.get(f"/api/v1/assessments/attempts/{attempt['id']}/next", headers=h).json()
+    q = nxt["question"]
+    res = client.post(
+        f"/api/v1/assessments/attempts/{attempt['id']}/answers",
+        headers=h,
+        json={"question_id": q["id"], "answer": q["options"][0] if q.get("options") else "x"},
+    )
+    assert res.status_code == 200, res.text
+    assert "explanation" not in res.json()["feedback"]  # withheld until complete
+    finish = client.post(f"/api/v1/assessments/attempts/{attempt['id']}/finish", headers=h, json={})
+    assert finish.status_code == 422  # 1/5 cannot farm verified proficiency
+
+
+def test_unverified_claimant_hidden_from_staff_list(client, admin_headers):
+    inst = client.post(
+        "/api/v1/institutions",
+        headers=admin_headers,
+        json={"name": "Hidden College", "code": "HIDDEN"},
+    ).json()
+    student = register_student(client, email="claimant@example.com")
+    h = auth_headers(student)
+    assert client.post(f"/api/v1/colleges/{inst['id']}/select", headers=h, json={}).status_code == 200
+    officer = _staff_headers(client, admin_headers, "hidden-officer@example.com", "placement_officer")
+    # Assign officer to institution via admin assign endpoint.
+    res = client.post(
+        f"/api/v1/institutions/{inst['id']}/staff/assign",
+        headers=admin_headers,
+        json={"email": "hidden-officer@example.com", "role": "placement_officer"},
+    )
+    assert res.status_code in (200, 409), res.text
+    listed = client.get("/api/v1/students", headers=officer).json()
+    emails = [i["email"] for i in listed["items"]]
+    assert "claimant@example.com" not in emails
+
+
+def test_production_requires_sandbox_disabled():
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError, match="SANDBOX_MODE"):
+        Settings(
+            environment="production",
+            database_url="postgresql+psycopg://u:p@host:5432/db",
+            jwt_secret="x" * 40,
+            cookie_secure=True,
+            expose_dev_tokens=False,
+            frontend_url="https://skillbridge-ai-flax-zeta.vercel.app",
+            sandbox_mode="local",
+            _env_file=None,
+        )

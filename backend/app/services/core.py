@@ -127,7 +127,7 @@ def generate_join_code(db: Session) -> str:
     import secrets as _secrets
 
     while True:
-        code = "SB-" + _secrets.token_hex(4).upper()
+        code = "SB-" + _secrets.token_hex(8).upper()  # 64-bit secret
         if not db.scalar(select(Institution).where(Institution.join_code == code)):
             return code
 
@@ -137,14 +137,8 @@ def find_institution_by_join_code(db: Session, code: str) -> Institution | None:
     institution = db.scalar(
         select(Institution).where(Institution.join_code == cleaned, Institution.is_active.is_(True))
     )
-    if institution:
-        return institution
-    # Backwards compatibility only for legacy rows whose join_code was
-    # backfilled to the public code; new institutions have a distinct secret.
-    legacy = db.scalar(
-        select(Institution).where(Institution.code == cleaned, Institution.is_active.is_(True))
-    )
-    return legacy if legacy and legacy.join_code == legacy.code else None
+    # The public institution code is never a join secret.
+    return institution
 
 
 # ---------------------------------------------------------------- tokens

@@ -57,7 +57,11 @@ def _students(
         .join(StudentProfile, StudentProfile.user_id == User.id)
         .join(InstitutionMembership, InstitutionMembership.user_id == User.id)
         .outerjoin(Department, Department.id == InstitutionMembership.department_id)
-        .where(User.role == Role.student, InstitutionMembership.institution_id.in_(institution_ids))
+        .where(
+            User.role == Role.student,
+            InstitutionMembership.institution_id.in_(institution_ids),
+            InstitutionMembership.affiliation_status == "verified",
+        )
     )
     if department_id:
         stmt = stmt.where(InstitutionMembership.department_id == department_id)
@@ -196,6 +200,11 @@ def report_csv(
     institution_ids = _scope(db, user, institution_id)
     students = _students(db, institution_ids, department_id)
     buffer = io.StringIO()
+
+    def _safe(value):
+        text = "" if value is None else str(value)
+        return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
     writer = csv.writer(buffer)
     writer.writerow(
         [
@@ -217,8 +226,8 @@ def report_csv(
         )
         writer.writerow(
             [
-                student_user.full_name,
-                student_user.email,
+                _safe(student_user.full_name),
+                _safe(student_user.email),
                 dept.name if dept else "",
                 profile.graduation_year or "",
                 profile.primary_target_role or "",

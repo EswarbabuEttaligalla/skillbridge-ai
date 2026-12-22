@@ -42,3 +42,24 @@ access, privacy, rate limiting, admin actions. See
 - Discovery candidate set bounded at 500 before filters (scale path known).
 - Polling instead of realtime messaging/notifications (free-tier honest).
 - Staff temporary passwords do not force first-login change.
+
+## Additional HIGH findings from deep audit (fixed)
+- Assessment farming: finish after 1 answer + explanation leakage →
+  ≥80% completion required, score denominator = total questions,
+  explanations withheld until completion, inactive questions excluded.
+- Join-code brute force: 32-bit + unthrottled + public-code fallback →
+  64-bit codes, rate-limited join endpoint, fallback removed.
+- Unverified claimants leaked into staff student lists/analytics/CSV →
+  verified-affiliation filter everywhere except the review queue.
+- Sandbox production guard missing → fail-fast requires disabled;
+  CORS wildcard with credentials rejected.
+- CSV formula injection → leading `=+-@` cells escaped.
+- ProfilePage hooks-order crash → fixed.
+
+## Remaining MEDIUM (documented, not blocking admin workflow)
+Private study-group invite accept flow, members-only detail payloads,
+block enforcement in lists/comments, DM history pagination (oldest 200),
+assessment/interview resume UI, systematic frontend error-state pass,
+rate-limit proxy-IP verification on Render, auth-token invalidation on
+reissue, interview answer locking. These are tracked in
+PLATFORM_GAP_TRACKER.md (M1/M2) for the next remediation pass.

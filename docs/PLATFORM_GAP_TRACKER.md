@@ -31,3 +31,11 @@ Status key: FIXED (implemented+tested) · OPEN (with reason) · MANUAL (Eswar ac
 | G25 | LOW | No automated content moderation | OPEN — reports + removal |
 | G26 | MEDIUM | Brevo delivery not yet proven by real email | MANUAL — first verification email |
 | G27 | MEDIUM | Redis secret prefix in GitHub (test workflow) | MANUAL — remove REDIS_URL= prefix |
+| H1 | HIGH | Assessment-verified proficiency farmable (finish after 1 answer, explanations leaked) | FIXED — ≥80% to finish, score over total, explanations withheld, inactive questions never served |
+| H2 | HIGH | Join code 32-bit, unthrottled, public-code fallback | FIXED — 64-bit codes, rate-limited join, fallback removed |
+| H3 | HIGH | Unverified claimants in staff lists/analytics/CSV | FIXED — verified-only filters |
+| H4 | HIGH | Sandbox could run in production if env lost | FIXED — production fail-fast requires SANDBOX_MODE=disabled; CORS * rejected |
+| H5 | HIGH | ProfilePage hooks-order crash on direct load | FIXED |
+| H6 | MEDIUM | CSV formula injection in staff export | FIXED — cell escaping |
+| M1 | MEDIUM | Private study-group invite dead end; private content visibility; block enforcement gaps; DM history cap | OPEN — documented in SECURITY_AND_PERMISSION_AUDIT.md |
+| M2 | MEDIUM | Assessment/interview resume UI; silent frontend error states | OPEN — documented |

@@ -281,7 +281,10 @@ def next_question(attempt_id: uuid.UUID, user: User = Depends(student_only), db:
         pool = [
             q
             for q in db.scalars(
-                select(AssessmentQuestion).where(AssessmentQuestion.category == attempt.category)
+                select(AssessmentQuestion).where(
+                    AssessmentQuestion.category == attempt.category,
+                    AssessmentQuestion.is_active.is_(True),
+                )
             )
             if q.id not in answered_ids and (sandbox_enabled() or q.question_type not in ("coding", "sql"))
         ]
@@ -421,6 +424,9 @@ def submit_answer(
         _complete_attempt(db, attempt, answered)
     db.commit()
     db.refresh(attempt)
+    if not completed:
+        feedback = {k: v for k, v in feedback.items() if k not in ("explanation", "expected_concepts")}
+        feedback["note"] = "Explanations are shown after the attempt is complete."
     return {
         "correct": correct,
         "score": score,
@@ -438,7 +444,7 @@ def _complete_attempt(db: Session, attempt: AssessmentAttempt, answers: list) ->
         )
     }
     total_score = sum(a.score for a in answers)
-    attempt.score_percent = round(100 * total_score / len(answers), 1) if answers else 0.0
+    attempt.score_percent = round(100 * total_score / max(1, attempt.total_questions), 1)
     attempt.status = "completed"
     attempt.completed_at = datetime.now(UTC)
     by_skill: dict[str, list[float]] = {}
@@ -480,9 +486,12 @@ def finish_attempt(attempt_id: uuid.UUID, user: User = Depends(student_only), db
     attempt = _own_attempt(db, user, attempt_id)
     if attempt.status == "in_progress":
         answers = db.scalars(select(AssessmentAnswer).where(AssessmentAnswer.attempt_id == attempt.id)).all()
-        if not answers:
+        minimum = -(-attempt.total_questions * 4 // 5)  # ceil(80%)
+        if len(answers) < minimum:
             raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT, "Answer at least one question before finishing"
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"Answer at least {minimum} of {attempt.total_questions} questions "
+                "before finishing; verified proficiency requires a complete attempt",
             )
         _complete_attempt(db, attempt, list(answers))
         db.commit()

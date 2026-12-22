@@ -83,6 +83,12 @@ class Settings(BaseSettings):
                     "in production (email verification/reset links are built "
                     "from it); localhost is not allowed"
                 )
+            if self.sandbox_mode.strip().lower() != "disabled":
+                problems.append(
+                    "SANDBOX_MODE must be disabled in production until secure container isolation exists"
+                )
+            if "*" in self.cors_origin_list:
+                problems.append("CORS_ORIGINS must not contain * with credentialed cookies")
             if problems:
                 raise ValueError("Unsafe production configuration: " + "; ".join(problems))
         return self

@@ -109,18 +109,19 @@ export default function ProfilePage() {
     onError: (e) => setNotice(e instanceof Error ? e.message : 'Could not save profile'),
   });
 
-  if (isLoading) return <p className="text-slate-500">Loading your profile…</p>;
-  if (error || !profile) return <p role="alert" className="card text-red-700">Could not load your profile.</p>;
-
   const toggleRole = (role: string) =>
     setSecondaryRoles((current) => current.includes(role) ? current.filter((r) => r !== role) : [...current, role].slice(0, 4));
-  const hasUnsaved = isDirty || JSON.stringify(secondaryRoles) !== JSON.stringify(profile.secondary_target_roles);
+  const hasUnsaved = isDirty
+    || (profile ? JSON.stringify(secondaryRoles) !== JSON.stringify(profile.secondary_target_roles) : false);
   useEffect(() => {
     if (!hasUnsaved) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [hasUnsaved]);
+
+  if (isLoading) return <p className="text-slate-500">Loading your profile…</p>;
+  if (error || !profile) return <p role="alert" className="card text-red-700">Could not load your profile.</p>;
 
   return (
     <div className="max-w-3xl space-y-6">

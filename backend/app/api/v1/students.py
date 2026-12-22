@@ -101,7 +101,12 @@ def list_students(
         .where(User.role == Role.student)
     )
     if allowed is not None:
-        stmt = stmt.where(InstitutionMembership.institution_id.in_(allowed))
+        # Unverified claimants belong only in the affiliation queue, never
+        # in staff lists/exports.
+        stmt = stmt.where(
+            InstitutionMembership.institution_id.in_(allowed),
+            InstitutionMembership.affiliation_status == "verified",
+        )
     if department_id:
         stmt = stmt.where(InstitutionMembership.department_id == department_id)
     if search:

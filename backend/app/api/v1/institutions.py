@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.core.permissions import get_current_user, require_roles
+from app.core.permissions import auth_rate_limit, get_current_user, require_roles
 from app.db.session import get_db
 from app.models.entities import (
     Department,
@@ -132,7 +132,7 @@ def rotate_join_code(
     return _institution_out(db, user, institution)
 
 
-@router.post("/institutions/join", response_model=ProfileOut)
+@router.post("/institutions/join", response_model=ProfileOut, dependencies=[Depends(auth_rate_limit)])
 def join_institution(
     payload: JoinInstitutionIn,
     user: User = Depends(require_roles(Role.student)),
