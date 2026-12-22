@@ -502,3 +502,6 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   in production, no migrations/env vars. Docs: AI_ARCHITECTURE.md,
   AI_IMPLEMENTATION_REPORT.md, AI_EVALUATION_REPORT.md.
 - Not deployed by this work; deployment is Eswar's separate authorisation.
+- Final regression 22 Dec 2026: backend 86 passed (1003.96s), Ruff
+  check/format clean (63 files), frontend typecheck clean, 6 tests
+  passed, production build passed. Head b7df115 + this record.
