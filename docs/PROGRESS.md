@@ -293,3 +293,30 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   `alembic current` and expected tables. The credential never enters chat,
   git, or workspace files. Awaiting Eswar adding the secret in GitHub UI;
   Neon connection/migration not yet executed.
+
+## 22 Dec 2026 — Supabase S3 compatibility + live-test workflow
+
+- Eswar completed Supabase Storage setup: private bucket `resumes`, S3
+  endpoint/region/access keys created and held privately by Eswar only.
+- `backend/app/services/storage.py`: boto3 client now uses botocore
+  `Config(signature_version="s3v4", s3={"addressing_style": "path"})`
+  (Supabase requires path-style addressing), and uploads send correct
+  `ContentType` (`application/pdf` / DOCX MIME type). Resume validation,
+  private-bucket access, ownership checks and opaque object keys unchanged;
+  no unrelated modules touched.
+- Tests: new `backend/tests/test_storage_s3.py` (5 tests: client config,
+  client construction with endpoint/region/config, PDF/DOCX ContentType,
+  opaque key design, download/delete round trip) and the existing fake-S3
+  infrastructure test now asserts ContentType. Ruff lint/format clean;
+  full backend suite **48 passed** (43 previous + 5 new).
+- `.github/workflows/test-supabase-s3.yml`: manually triggered live test
+  reading only GitHub Actions secrets (`S3_ENDPOINT_URL`, `S3_REGION`,
+  `S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), uploading one
+  unique temporary object through the app's storage code, verifying the
+  download by hash, deleting it and verifying deletion. No credentials or
+  file contents printed. **Not yet live-run** — awaiting Eswar adding the
+  five secrets; Supabase S3 remains implemented/tested, not live-tested.
+- Neon status correction recorded: migration run 50789704309 succeeded
+  21 Dec 2026 (PostgreSQL 18.7, head `b74d8d6fa272`, 29 tables verified);
+  CI run 50788766731 fully green. A `REDIS_URL` Actions secret exists
+  (value unseen, provider unconfirmed), not yet live-tested.

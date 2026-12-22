@@ -1,0 +1,76 @@
+name: Live-test Supabase S3 storage
+
+# Manual only. Credentials come exclusively from GitHub Actions secrets:
+#   S3_ENDPOINT_URL, S3_REGION, S3_BUCKET,
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+# Nothing secret is printed (GitHub also masks secret values in logs).
+# The test uploads one unique temporary object through the application's
+# own storage code, downloads it, compares bytes by hash, deletes it, and
+# verifies it is gone. No existing objects are touched.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-supabase-s3
+  cancel-in-progress: false
+
+jobs:
+  live-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Upload, download and delete a temporary test object
+        env:
+          STORAGE_BACKEND: s3
+          S3_ENDPOINT_URL: ${{ secrets.S3_ENDPOINT_URL }}
+          S3_REGION: ${{ secrets.S3_REGION }}
+          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import os
+          import sys
+          import uuid
+
+          required = ["S3_ENDPOINT_URL", "S3_REGION", "S3_BUCKET",
+                      "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
+          missing = [name for name in required if not os.environ.get(name, "").strip()]
+          if missing:
+              sys.exit("Missing GitHub Actions secrets: " + ", ".join(missing) +
+                       ". Add them in Settings -> Secrets and variables -> Actions.")
+
+          from app.services.storage import delete_private, read_private, save_private
+
+          payload = b"%PDF-1.4 skillbridge-s3-live-test " + uuid.uuid4().hex.encode()
+          expected_hash = hashlib.sha256(payload).hexdigest()
+          key = None
+          try:
+              key = save_private(uuid.uuid4(), "s3-live-test.pdf", payload)
+              print("Upload OK (temporary object created)")
+              downloaded = read_private(key)
+              if downloaded is None:
+                  sys.exit("Download failed: object not readable after upload")
+              if hashlib.sha256(downloaded).hexdigest() != expected_hash:
+                  sys.exit("Download failed: content hash mismatch")
+              print(f"Download OK ({len(downloaded)} bytes, hash matches)")
+          finally:
+              if key is not None:
+                  delete_private(key)
+                  print("Delete issued for temporary object")
+          if key is not None and read_private(key) is not None:
+              sys.exit("Delete verification failed: object still readable")
+          print("Delete verified. Supabase S3 live test passed.")
+          PY

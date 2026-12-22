@@ -36,3 +36,6 @@ private_storage/
 .DS_Store
 .idea/
 .vscode/
+*.db-journal
+*.db-wal
+*.db-shm

@@ -113,7 +113,8 @@ def test_s3_storage_round_trip_with_fake_client(monkeypatch):
     store: dict[str, bytes] = {}
 
     class FakeS3:
-        def put_object(self, Bucket, Key, Body):
+        def put_object(self, Bucket, Key, Body, ContentType=None):
+            assert ContentType == "application/pdf"
             store[Key] = Body
 
         def get_object(self, Bucket, Key):
