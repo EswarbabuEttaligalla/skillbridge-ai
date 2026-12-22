@@ -162,6 +162,7 @@ export const platform = {
     api<Interview>(`/interviews/${interviewId}/answers`, {
       method: 'POST', body: JSON.stringify({ question_id: questionId, answer }),
     }),
+  getInterview: (id: string) => api<Interview>(`/interviews/${id}`),
   interviews: () => api<{ interviews: Interview[];
     trend: Array<{ date: string; category: string; score: number }> }>('/interviews'),
   recommendations: () => api<{ target_role: string; projects: ProjectRec[] }>('/projects/recommendations'),

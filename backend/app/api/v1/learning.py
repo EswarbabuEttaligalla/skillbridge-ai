@@ -322,6 +322,8 @@ def answer_interview(
     question = db.get(InterviewQuestion, payload.question_id)
     if not question or question.interview_id != interview.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found in this interview")
+    if question.answer:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Question already answered")
     score, evaluation = _evaluate_interview_answer(question, payload.answer)
     question.answer = payload.answer
     question.score = score

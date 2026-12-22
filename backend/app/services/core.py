@@ -199,6 +199,14 @@ def revoke_all_refresh_tokens(db: Session, user_id: uuid.UUID) -> None:
 
 
 def issue_auth_token(db: Session, user: User, purpose: str, hours: int) -> str:
+    for prior in db.scalars(
+        select(AuthToken).where(
+            AuthToken.user_id == user.id,
+            AuthToken.purpose == purpose,
+            AuthToken.used_at.is_(None),
+        )
+    ):
+        prior.used_at = datetime.now(UTC)
     raw = new_opaque_token()
     db.add(
         AuthToken(

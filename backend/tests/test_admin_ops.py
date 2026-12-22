@@ -343,3 +343,48 @@ def test_production_requires_sandbox_disabled():
             sandbox_mode="local",
             _env_file=None,
         )
+
+
+def test_block_enforcement_and_private_group_invite(client, admin_headers):
+    a = register_student(client, email="block-a@example.com", name="Block A")
+    b = register_student(client, email="block-b@example.com", name="Block B")
+    ha, hb = auth_headers(a), auth_headers(b)
+    a_id = client.get("/api/v1/auth/me", headers=ha).json()["id"]
+    b_id = client.get("/api/v1/auth/me", headers=hb).json()["id"]
+    # connect
+    conn = client.post(f"/api/v1/connections/{b_id}", headers=ha, json={}).json()
+    client.post(f"/api/v1/connections/{conn['id']}/respond", headers=hb, json={"approve": True})
+    client.post(f"/api/v1/follows/{b_id}", headers=ha, json={})
+    # private group + invite + accept
+    group = client.post(
+        "/api/v1/study-groups",
+        headers=ha,
+        json={"name": "Private DSA", "topic": "DSA", "is_public": False},
+    ).json()
+    assert client.get(f"/api/v1/study-groups/{group['id']}", headers=hb).status_code == 404
+    assert (
+        client.post(f"/api/v1/study-groups/{group['id']}/accept-invite", headers=hb, json={}).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"/api/v1/study-groups/{group['id']}/invite", headers=ha, json={"user_id": b_id}
+        ).status_code
+        == 200
+    )
+    accepted = client.post(f"/api/v1/study-groups/{group['id']}/accept-invite", headers=hb, json={})
+    assert accepted.status_code == 200 and accepted.json()["is_member"] is True
+    # DM pagination fields
+    client.post(f"/api/v1/messages/{b_id}", headers=ha, json={"body": "hello"})
+    hist = client.get(f"/api/v1/messages/{b_id}?limit=1&offset=0", headers=ha).json()
+    assert hist["total"] >= 1 and "has_more" in hist
+    # block: conversation list hides, profile hidden, messaging blocked
+    assert client.post(f"/api/v1/blocks/{b_id}", headers=ha, json={}).status_code == 200
+    convs = client.get("/api/v1/messages/conversations", headers=ha).json()
+    assert all((i["student"] or {}).get("user_id") != b_id for i in convs["items"])
+    assert client.post(f"/api/v1/messages/{b_id}", headers=ha, json={"body": "again"}).status_code in (
+        403,
+        404,
+    )
+    assert client.get(f"/api/v1/students/{b_id}/public-profile", headers=ha).status_code == 404
+    assert a_id != b_id

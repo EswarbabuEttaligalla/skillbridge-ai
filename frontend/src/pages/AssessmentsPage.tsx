@@ -161,6 +161,12 @@ export default function AssessmentsPage() {
                 {item.status} · {item.answered}/{item.total_questions} answered
                 {item.score_percent !== null ? ` · Score ${item.score_percent}%` : ''}
               </p>
+              {item.status === 'in_progress' && (
+                <button className="btn-primary mt-3" onClick={async () => {
+                  try { setFeedback(null); setNotice(null); await loadNext(item.id); }
+                  catch (e) { setNotice(e instanceof Error ? e.message : 'Could not resume assessment'); }
+                }}>Resume assessment</button>
+              )}
               {Object.keys(item.topic_scores).length > 0 && (
                 <p className="mt-2 text-sm text-slate-600">
                   {Object.entries(item.topic_scores).map(([k, v]) => `${k} ${v}/10`).join(' · ')}

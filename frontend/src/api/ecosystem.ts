@@ -72,6 +72,7 @@ export const network = {
   follow: (id: string) => api(`/follows/${id}`, { method: 'POST', body: '{}' }),
   unfollow: (id: string) => api(`/follows/${id}`, { method: 'DELETE' }),
   block: (id: string) => api(`/blocks/${id}`, { method: 'POST', body: '{}' }),
+  unblock: (id: string) => api(`/blocks/${id}`, { method: 'DELETE' }),
   report: (targetType: string, targetId: string, reason: string) =>
     api('/reports', { method: 'POST', body: JSON.stringify({ target_type: targetType, target_id: targetId, reason }) }),
   notifications: () => api<{ unread: number; items: AppNotification[] }>('/notifications'),
@@ -171,6 +172,10 @@ export const studyGroups = {
     api<StudyGroup>('/study-groups', { method: 'POST', body: JSON.stringify(body) }),
   join: (id: string) => api<StudyGroup>(`/study-groups/${id}/join`, { method: 'POST', body: '{}' }),
   leave: (id: string) => api(`/study-groups/${id}/leave`, { method: 'POST', body: '{}' }),
+  invite: (id: string, userId: string) =>
+    api(`/study-groups/${id}/invite`, { method: 'POST', body: JSON.stringify({ user_id: userId }) }),
+  acceptInvite: (id: string) =>
+    api<StudyGroup>(`/study-groups/${id}/accept-invite`, { method: 'POST', body: '{}' }),
   checkin: (id: string, note: string, minutes: number) =>
     api(`/study-groups/${id}/checkins`, { method: 'POST', body: JSON.stringify({ note, minutes }) }),
   session: (id: string, body: Record<string, unknown>) =>
@@ -208,7 +213,7 @@ export interface DirectMessage {
 
 export const messaging = {
   conversations: () => api<{ unread: number; items: ConversationItem[] }>('/messages/conversations'),
-  history: (id: string) => api<{ student: PublicStudent | null; messages: DirectMessage[] }>(`/messages/${id}`),
+  history: (id: string, limit = 50, offset = 0) => api<{ student: PublicStudent | null; messages: DirectMessage[]; total: number; has_more: boolean }>(`/messages/${id}?limit=${limit}&offset=${offset}`),
   send: (id: string, body: string) =>
     api(`/messages/${id}`, { method: 'POST', body: JSON.stringify({ body }) }),
 };

@@ -232,6 +232,12 @@ export function InterviewsPage() {
                 {item.difficulty} · {item.status}
                 {item.overall_score !== null ? ` · ${item.overall_score}/10` : ''}
               </p>
+              {item.status !== 'completed' && (
+                <button className="btn-primary mt-3" onClick={async () => {
+                  try { setInterview(await platform.getInterview(item.id)); setNotice(null); }
+                  catch (e) { setNotice(e instanceof Error ? e.message : 'Could not resume interview'); }
+                }}>Resume interview</button>
+              )}
             </article>
           ))}
         </div>

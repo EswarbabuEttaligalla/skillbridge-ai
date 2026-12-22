@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import auth_rate_limit, get_current_user, require_roles
@@ -941,6 +941,15 @@ def block(user_id: uuid.UUID, user: User = Depends(student_only), db: Session = 
     conn = connection_between(db, user.id, user_id)
     if conn and conn.status in ("pending", "accepted"):
         conn.status = "removed"
+    for follow_row in db.scalars(
+        select(Follow).where(
+            or_(
+                and_(Follow.follower_id == user.id, Follow.followee_id == user_id),
+                and_(Follow.follower_id == user_id, Follow.followee_id == user.id),
+            )
+        )
+    ):
+        db.delete(follow_row)
     db.commit()
     return {"blocked": True}
 
@@ -1262,6 +1271,10 @@ def project_out(db: Session, viewer: User, p: CollabProject, detail: bool = Fals
         "created_at": p.created_at,
     }
     if detail:
+        data.setdefault("members", [])
+        data.setdefault("tasks", [])
+        data.setdefault("updates", [])
+    if detail and data["is_member"]:
         data["members"] = [
             {
                 "user_id": m.user_id,
@@ -1958,7 +1971,7 @@ def create_comment(
     post_id: uuid.UUID, payload: CommentIn, user: User = Depends(student_only), db: Session = Depends(get_db)
 ):
     p = db.get(CommunityPost, post_id)
-    if not p or p.is_removed:
+    if not p or p.is_removed or is_blocked(db, user.id, p.author_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Post not found")
     if not db.scalar(
         select(CommunityMember).where(
@@ -1985,7 +1998,7 @@ def create_comment(
 @router.post("/posts/{post_id}/upvote")
 def upvote(post_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
     p = db.get(CommunityPost, post_id)
-    if not p or p.is_removed:
+    if not p or p.is_removed or is_blocked(db, user.id, p.author_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Post not found")
     row = db.scalar(select(PostVote).where(PostVote.post_id == p.id, PostVote.user_id == user.id))
     if row:
@@ -2001,7 +2014,7 @@ def upvote(post_id: uuid.UUID, user: User = Depends(student_only), db: Session =
 @router.post("/posts/{post_id}/bookmark")
 def bookmark(post_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
     p = db.get(CommunityPost, post_id)
-    if not p or p.is_removed:
+    if not p or p.is_removed or is_blocked(db, user.id, p.author_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Post not found")
     row = db.scalar(select(Bookmark).where(Bookmark.post_id == p.id, Bookmark.user_id == user.id))
     if row:
@@ -2049,6 +2062,36 @@ def moderate_post(post_id: uuid.UUID, user: User = Depends(get_current_user), db
     return {"removed": True}
 
 
+@router.delete("/comments/{comment_id}")
+def moderate_comment(
+    comment_id: uuid.UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    c = db.get(PostComment, comment_id)
+    if not c:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Comment not found")
+    post = db.get(CommunityPost, c.post_id)
+    member = (
+        db.scalar(
+            select(CommunityMember).where(
+                CommunityMember.community_id == post.community_id, CommunityMember.user_id == user.id
+            )
+        )
+        if post
+        else None
+    )
+    allowed = (
+        c.author_id == user.id
+        or user.role == Role.platform_admin
+        or (member and member.role in ("admin", "moderator"))
+    )
+    if not allowed:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You cannot remove this comment")
+    c.is_removed = True
+    svc.audit(db, user.id, "community.comment_remove", str(c.id))
+    db.commit()
+    return {"removed": True}
+
+
 # -------------------------------------------------------------- study groups
 from app.models.ecosystem import StudyCheckin, StudyGroup, StudyGroupMember, StudySession  # noqa: E402
 
@@ -2087,6 +2130,11 @@ def group_out(db: Session, viewer: User, g: StudyGroup, detail: bool = False) ->
         "is_owner": g.owner_id == viewer.id,
     }
     if detail:
+        data.setdefault("members", [])
+        data.setdefault("checkins", [])
+        data.setdefault("sessions", [])
+        data.setdefault("total_minutes", 0)
+    if detail and member:
         data["members"] = [
             {
                 "role": m.role,
@@ -2183,7 +2231,7 @@ def study_group_detail(
 @router.post("/study-groups/{group_id}/join")
 def join_study_group(group_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
     g = db.get(StudyGroup, group_id)
-    if not g or not g.is_public:
+    if not g or not g.is_public or is_blocked(db, user.id, g.owner_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Study group not found")
     if not db.scalar(
         select(StudyGroupMember).where(StudyGroupMember.group_id == g.id, StudyGroupMember.user_id == user.id)
@@ -2229,16 +2277,44 @@ def invite_to_group(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only members can invite")
     if not are_connected(db, user.id, payload.user_id):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "You can invite your connections")
+    if is_blocked(db, user.id, payload.user_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Student not found")
     notify(
         db,
         payload.user_id,
-        "study_group",
+        "study_invite",
         "Study group invitation",
         f"{user.full_name} invited you to '{g.name}'.",
         f"/study-groups/{g.id}",
     )
     db.commit()
     return {"invited": True}
+
+
+@router.post("/study-groups/{group_id}/accept-invite")
+def accept_group_invite(
+    group_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    g = db.get(StudyGroup, group_id)
+    if not g:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Study group not found")
+    invited = db.scalar(
+        select(Notification).where(
+            Notification.user_id == user.id,
+            Notification.kind == "study_invite",
+            Notification.link == f"/study-groups/{g.id}",
+        )
+    )
+    if not invited and not g.is_public:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You have not been invited to this private group")
+    if is_blocked(db, user.id, g.owner_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Study group not found")
+    if not db.scalar(
+        select(StudyGroupMember).where(StudyGroupMember.group_id == g.id, StudyGroupMember.user_id == user.id)
+    ):
+        db.add(StudyGroupMember(group_id=g.id, user_id=user.id))
+        db.commit()
+    return group_out(db, user, g, detail=True)
 
 
 class CheckinIn(BaseModel):
@@ -2617,6 +2693,8 @@ def list_conversations(user: User = Depends(student_only), db: Session = Depends
     total_unread = 0
     for conv in convs:
         other_id = conv.user_b_id if conv.user_a_id == user.id else conv.user_a_id
+        if is_blocked(db, user.id, other_id):
+            continue
         last = db.scalar(
             select(DirectMessage)
             .where(DirectMessage.conversation_id == conv.id)
@@ -2651,16 +2729,31 @@ def list_conversations(user: User = Depends(student_only), db: Session = Depends
 
 
 @router.get("/messages/{other_id}")
-def message_history(other_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
+def message_history(
+    other_id: uuid.UUID,
+    user: User = Depends(student_only),
+    db: Session = Depends(get_db),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
     _student_or_404(db, other_id)
     conv = _conversation_for(db, user, other_id)
     db.commit()
-    rows = db.scalars(
-        select(DirectMessage)
-        .where(DirectMessage.conversation_id == conv.id)
-        .order_by(DirectMessage.created_at)
-        .limit(200)
+    total = (
+        db.scalar(
+            select(func.count()).select_from(DirectMessage).where(DirectMessage.conversation_id == conv.id)
+        )
+        or 0
     )
+    rows = list(
+        db.scalars(
+            select(DirectMessage)
+            .where(DirectMessage.conversation_id == conv.id)
+            .order_by(DirectMessage.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+    )[::-1]
     messages = []
     now = datetime.now(UTC)
     for m in rows:
@@ -2680,6 +2773,8 @@ def message_history(other_id: uuid.UUID, user: User = Depends(student_only), db:
     return {
         "student": public_profile(db, user, other) if other else None,
         "messages": messages,
+        "total": total,
+        "has_more": offset + len(messages) < total,
     }
 
 
