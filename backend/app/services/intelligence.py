@@ -679,16 +679,25 @@ def adaptive_learning(db: Session, user: User) -> dict:
         .where(AssessmentAttempt.user_id == user.id, AssessmentAttempt.status == "completed")
         .order_by(AssessmentAttempt.completed_at.asc())
     ).all()
+    # Scale separation: topic_scores are proficiency 0-10, while the
+    # category score_percent is 0-100. Topic history is normalised to
+    # percent (x10); the category percent is NOT merged in (it double-
+    # counted topics sharing the category name and mixed scales).
     topic_history: dict[str, list[dict]] = {}
     for a in attempts:
-        for topic, score in (a.topic_scores or {}).items():
+        topics = a.topic_scores or {}
+        for topic, score in topics.items():
             try:
-                topic_history.setdefault(topic, []).append({"score": float(score), "date": a.completed_at})
+                percent = max(0.0, min(10.0, float(score))) * 10
             except (TypeError, ValueError):
                 continue
-        topic_history.setdefault(a.category, []).append(
-            {"score": float(a.score_percent or 0), "date": a.completed_at}
-        )
+            topic_history.setdefault(topic, []).append({"score": percent, "date": a.completed_at})
+        if not topics and a.score_percent is not None:
+            # Legacy attempts without topic breakdown: category percent is
+            # the only signal, already on the 0-100 scale.
+            topic_history.setdefault(a.category, []).append(
+                {"score": float(a.score_percent), "date": a.completed_at}
+            )
     today = datetime.datetime.now(datetime.UTC)
     weak, schedule = [], []
     for topic, hist in topic_history.items():

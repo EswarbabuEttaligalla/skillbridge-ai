@@ -19,7 +19,8 @@ def test_adaptive_weak_topics_and_schedule(client):
             status="completed",
             total_questions=10,
             score_percent=40.0,
-            topic_scores={"Python": 40.0, "SQL": 90.0},
+            # topic_scores are proficiency 0-10 (Python 4/10 weak, SQL 9/10 strong)
+            topic_scores={"Python": 4.0, "SQL": 9.0},
             completed_at=datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=10),
         )
     )
