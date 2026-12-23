@@ -9,8 +9,20 @@ class Base(DeclarativeBase):
 
 
 def _engine(url: str):
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_engine(url, connect_args=connect_args, pool_pre_ping=True)
+    if url.startswith("sqlite"):
+        return create_engine(url, connect_args={"check_same_thread": False}, pool_pre_ping=True)
+    # Fail fast instead of hanging requests when the database is waking or
+    # unreachable (observed 60-90s auth hangs): bounded connect + pool wait,
+    # recycled connections for free-tier Postgres that suspends when idle.
+    return create_engine(
+        url,
+        connect_args={"connect_timeout": 10},
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=5,
+        pool_timeout=10,
+        pool_recycle=300,
+    )
 
 
 settings = get_settings()

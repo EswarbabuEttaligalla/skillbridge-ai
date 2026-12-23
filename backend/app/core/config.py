@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_use_tls: bool = True
+    smtp_timeout_seconds: int = 10  # per SMTP socket operation; email runs in background
     storage_backend: str = "local"  # local | s3
     s3_bucket: str = ""
     s3_endpoint_url: str = ""

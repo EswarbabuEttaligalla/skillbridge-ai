@@ -3,7 +3,7 @@ import secrets
 import uuid
 from datetime import UTC
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -39,15 +39,35 @@ REFRESH_COOKIE = "skillbridge_refresh"
 CSRF_COOKIE = "skillbridge_csrf"
 
 
-def _send_email_safely(db, user, kind: str, send) -> bool:
-    """Email failure must not lose the account or leak account existence.
-    The delivery attempt is logged for admin monitoring either way."""
+def _deliver_email(user_id, email: str, kind: str, raw_token: str) -> None:
+    """Background email delivery. Runs after the response is sent so a slow
+    or failing SMTP server can never block registration/login (observed
+    60-90s auth hangs/502s with synchronous SMTP). Failure is audited and
+    recorded for admin monitoring; the account is never silently verified.
+    """
     try:
-        send()
-        return True
+        service = get_email_service()
+        if kind == "verify_email":
+            service.send_verification_email(to=email, token=raw_token)
+        else:
+            service.send_password_reset_email(to=email, token=raw_token)
     except Exception:
-        svc.audit(db, user.id, "email.failed", str(user.id), kind=kind)
-        return False
+        logger.warning("background %s email delivery failed", kind)
+        try:
+            from app.db.session import SessionLocal
+
+            db = SessionLocal()
+            try:
+                svc.audit(db, user_id, "email.failed", str(user_id), kind=kind)
+                db.commit()
+            finally:
+                db.close()
+        except Exception:
+            logger.warning("could not audit email failure (%s)", kind)
+
+
+def _queue_email(background: BackgroundTasks, user: User, kind: str, raw_token: str) -> None:
+    background.add_task(_deliver_email, user.id, user.email, kind, raw_token)
 
 
 def _set_csrf_cookie(response: Response) -> None:
@@ -116,7 +136,7 @@ def _token_response(response: Response, db: Session, user: User, dev_token: str 
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(auth_rate_limit)],
 )
-def register(payload: RegisterIn, response: Response, db: Session = Depends(get_db)):
+def register(payload: RegisterIn, response: Response, background: BackgroundTasks, db: Session = Depends(get_db)):
     """Public registration always creates a student (no self-service staff)."""
     user = svc.create_user(
         db, email=payload.email, password=payload.password, full_name=payload.full_name, role=Role.student
@@ -137,12 +157,7 @@ def register(payload: RegisterIn, response: Response, db: Session = Depends(get_
         svc.join_institution(db, user, institution, affiliation_status="selected")
     verification = svc.issue_auth_token(db, user, "verify_email", hours=48)
     db.flush()
-    _send_email_safely(
-        db,
-        user,
-        "verify_email",
-        lambda: get_email_service().send_verification_email(to=user.email, token=verification),
-    )
+    _queue_email(background, user, "verify_email", verification)
     svc.audit(db, user.id, "auth.register", str(user.id))
     dev = verification if get_settings().dev_tokens_enabled else None
     return _token_response(response, db, user, dev_token=dev)
@@ -206,17 +221,12 @@ def verify_email(payload: TokenActionIn, db: Session = Depends(get_db)):
 @router.post(
     "/forgot-password", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(auth_rate_limit)]
 )
-def forgot_password(payload: ForgotPasswordIn, db: Session = Depends(get_db)):
+def forgot_password(payload: ForgotPasswordIn, background: BackgroundTasks, db: Session = Depends(get_db)):
     user = svc.get_user_by_email(db, payload.email)
     dev_token = None
     if user and user.is_active:
         raw = svc.issue_auth_token(db, user, "reset_password", hours=2)
-        _send_email_safely(
-            db,
-            user,
-            "reset_password",
-            lambda: get_email_service().send_password_reset_email(to=user.email, token=raw),
-        )
+        _queue_email(background, user, "reset_password", raw)
         svc.audit(db, user.id, "auth.forgot_password", str(user.id))
         db.commit()
         dev_token = raw if get_settings().dev_tokens_enabled else None
@@ -263,23 +273,14 @@ def change_password(
 @router.post(
     "/resend-verification", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(auth_rate_limit)]
 )
-def resend_verification(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def resend_verification(background: BackgroundTasks, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.is_email_verified:
         return {"detail": "Your email is already verified"}
     raw = svc.issue_auth_token(db, user, "verify_email", hours=48)
-    sent = _send_email_safely(
-        db,
-        user,
-        "verify_email",
-        lambda: get_email_service().send_verification_email(to=user.email, token=raw),
-    )
+    _queue_email(background, user, "verify_email", raw)
     svc.audit(db, user.id, "auth.resend_verification", str(user.id))
     db.commit()
-    body = {
-        "detail": "A new verification link has been sent"
-        if sent
-        else "We could not send the email right now; please try again shortly"
-    }
+    body = {"detail": "A new verification link is being sent"}
     if get_settings().dev_tokens_enabled:
         body["dev_verification_token"] = raw
     return body
