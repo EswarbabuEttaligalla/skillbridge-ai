@@ -91,6 +91,10 @@ def delete_my_account(
     if not verify_password(payload.password, user.password_hash):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password is incorrect")
     svc.audit(db, None, "account.delete", str(user.id), role=user.role.value)
-    db.delete(user)  # cascades profile, memberships and tokens
-    db.commit()
+    db.flush()
+    # Explicit dependency closure: DB cascades alone 409'd on the
+    # refresh-token rotation self-FK and vary by deployed schema.
+    from app.services.account_deletion import delete_account
+
+    delete_account(db, user)
     return None
