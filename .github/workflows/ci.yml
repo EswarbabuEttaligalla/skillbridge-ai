@@ -38,7 +38,10 @@ jobs:
           alembic upgrade head
           # Fail on model/migration drift (missing constraints/indexes).
           alembic check
-      - run: python -m pytest tests -q
+      - name: Backend tests (incl. PostgreSQL migration regression)
+        env:
+          SKILLBRIDGE_TEST_POSTGRES_URL: postgresql+psycopg://skillbridge:ci-only-password@localhost:5432/skillbridge_test
+        run: python -m pytest tests -q
   frontend:
     runs-on: ubuntu-latest
     defaults:
