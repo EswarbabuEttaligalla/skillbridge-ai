@@ -35,6 +35,25 @@ from app.services import core as svc
 from app.services.catalogue import skill_gap_report, student_evidence_bulk
 
 router = APIRouter(tags=["analytics"])
+
+
+def csv_safe_cell(value):
+    """Neutralise spreadsheet formula injection in one CSV cell.
+
+    Strings whose first non-whitespace character is a formula trigger
+    (= + - @ | %) are prefixed with an apostrophe (and leading whitespace
+    dropped) so spreadsheet apps treat them as text. Numbers pass through
+    unchanged so numeric columns stay numeric.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, (int, float)):
+        return value
+    text = str(value)
+    stripped = text.lstrip(" \t\r\n")
+    if stripped[:1] in ("=", "+", "-", "@", "|", "%"):
+        return "'" + stripped
+    return text
 staff_only = require_roles(Role.placement_officer, Role.college_admin, Role.platform_admin)
 
 
@@ -200,11 +219,6 @@ def report_csv(
     institution_ids = _scope(db, user, institution_id)
     students = _students(db, institution_ids, department_id)
     buffer = io.StringIO()
-
-    def _safe(value):
-        text = "" if value is None else str(value)
-        return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
-
     writer = csv.writer(buffer)
     writer.writerow(
         [
@@ -224,16 +238,20 @@ def report_csv(
             if profile.primary_target_role
             else None
         )
+        # Every cell is escaped, including department/role/gap skills.
         writer.writerow(
             [
-                _safe(student_user.full_name),
-                _safe(student_user.email),
-                dept.name if dept else "",
-                profile.graduation_year or "",
-                profile.primary_target_role or "",
-                svc.profile_completeness(profile, True),
-                report["weighted_coverage_percent"] if report else "",
-                "; ".join(i["skill"] for i in (report or {}).get("priority_gaps", [])[:3]),
+                csv_safe_cell(cell)
+                for cell in (
+                    student_user.full_name,
+                    student_user.email,
+                    dept.name if dept else "",
+                    profile.graduation_year or "",
+                    profile.primary_target_role or "",
+                    svc.profile_completeness(profile, True),
+                    report["weighted_coverage_percent"] if report else "",
+                    "; ".join(i["skill"] for i in (report or {}).get("priority_gaps", [])[:3]),
+                )
             ]
         )
     svc.audit(db, user.id, "analytics.csv_export", str(institution_ids))
