@@ -12,12 +12,31 @@ import { accountService } from '../api/services';
 import { CollegePicker } from './EcosystemPages';
 import type { College } from '../api/ecosystem';
 
+export function EvidenceExplainer() {
+  return (
+    <section aria-label="How SkillBridge AI works" className="card space-y-3 text-sm text-slate-600">
+      <h2 className="text-base font-semibold text-slate-900">How SkillBridge AI works</h2>
+      <ol className="list-decimal space-y-1 pl-5">
+        <li>Complete your profile and upload your resume.</li>
+        <li>Choose a target career and take an assessment.</li>
+        <li>See your skill gaps, follow a roadmap, and practise interviews.</li>
+      </ol>
+      <p><strong className="text-slate-800">Verified means assessment-verified.</strong> Skills mentioned
+        on your resume or self-reported in your profile are shown as weaker evidence — they are
+        never counted as verified proficiency.</p>
+      <p>Skill gaps use <strong className="text-slate-800">Gap = max(0, Required − Verified)</strong>,
+        so a new account starts at 0% verified coverage until you take an assessment. That is a
+        starting point, not a failure.</p>
+    </section>
+  );
+}
+
 function Shell({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-indigo-50 via-white to-teal-50 p-5">
-      <div className="w-full max-w-md">
-        <div className="mb-6 flex justify-center"><Logo /></div>
-        <div className="card">
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-indigo-50 via-white to-teal-50 p-4 sm:p-5">
+      <div className="grid w-full max-w-4xl items-start gap-5 lg:grid-cols-[1fr_28rem]">
+        <div className="order-2 lg:order-1"><div className="mb-6 hidden lg:block"><Logo /></div><EvidenceExplainer /></div>
+        <div className="card order-1 lg:order-2">
           <h1 className="text-2xl font-bold">{title}</h1>
           <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
           <div className="mt-6">{children}</div>

@@ -85,7 +85,7 @@ export default function AssistantPage() {
         <form className="mt-4 flex flex-wrap gap-3 border-t border-slate-100 pt-4"
           onSubmit={(e) => { e.preventDefault(); if (mentorQuestion.trim().length >= 2) askMentor.mutate(mentorQuestion.trim()); }}>
           <label className="sr-only" htmlFor="mentor-question">Ask your career mentor</label>
-          <input id="mentor-question" className="input min-w-[240px] flex-1"
+          <input id="mentor-question" className="input min-w-0 sm:min-w-[240px] flex-1"
             placeholder="Ask your mentor: what are my gaps, projects, weekly plan…"
             value={mentorQuestion} onChange={(e) => setMentorQuestion(e.target.value)} />
           <button className="btn-primary" disabled={askMentor.isPending || mentorQuestion.trim().length < 2}>
@@ -97,7 +97,8 @@ export default function AssistantPage() {
             <p className="whitespace-pre-wrap">{mentorAnswer.answer}</p>
             {(mentorAnswer.citations ?? []).length > 0 && (
               <footer className="mt-3 border-t border-slate-200 pt-2 text-xs text-slate-500">
-                <p className="font-semibold">Sources</p>
+                <p className="font-semibold">Sources consulted</p>
+                <p>Listed for transparency — not every sentence is tied to a specific source. Items marked “your record” are grounded in your data; recommendations are guidance, not verified facts.</p>
                 <ul className="mt-1 space-y-0.5">
                   {mentorAnswer.citations.map((c: any) => (
                     <li key={c.index}>[{c.index}] {c.title}{c.personal ? ' (your record)' : ' (catalogue)'}</li>
@@ -168,7 +169,8 @@ export default function AssistantPage() {
                 <p className="whitespace-pre-wrap">{entry.content}</p>
                 {entry.citations.length > 0 && (
                   <footer className="mt-3 border-t border-slate-200 pt-2 text-xs text-slate-500">
-                    <p className="font-semibold">Sources</p>
+                    <p className="font-semibold">Sources consulted</p>
+                <p>Listed for transparency — not every sentence is tied to a specific source. Items marked “your record” are grounded in your data; recommendations are guidance, not verified facts.</p>
                     <ul className="mt-1 space-y-0.5">
                       {entry.citations.map((citation) => (
                         <li key={citation.index}>

@@ -63,7 +63,7 @@ export default function AssessmentsPage() {
         <section className="card">
           <h2 className="font-semibold">Start an assessment</h2>
           <div className="mt-4 flex flex-wrap items-end gap-4">
-            <div className="min-w-[240px]">
+            <div className="min-w-0 sm:min-w-[240px]">
               <label className="label" htmlFor="assessment-category">Category</label>
               <select id="assessment-category" className="input" value={category}
                 onChange={(e) => setCategory(e.target.value)}>

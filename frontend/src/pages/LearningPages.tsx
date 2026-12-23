@@ -137,7 +137,7 @@ export function InterviewsPage() {
         <section className="card">
           <h2 className="font-semibold">Start a mock interview</h2>
           <div className="mt-4 flex flex-wrap items-end gap-4">
-            <div className="min-w-[240px]">
+            <div className="min-w-0 sm:min-w-[240px]">
               <label className="label" htmlFor="interview-category">Category</label>
               <select id="interview-category" className="input" value={category}
                 onChange={(e) => setCategory(e.target.value)}>

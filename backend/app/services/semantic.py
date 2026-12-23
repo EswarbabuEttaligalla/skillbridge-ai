@@ -128,6 +128,14 @@ _NEGATION_CUES = (
     "no exposure",
     "yet to learn",
     "not yet",
+    "no hands-on",
+    "no practical experience",
+    "no working knowledge",
+    "cannot use",
+    "can't use",
+    "never worked with",
+    "only theoretical",
+    "theoretical knowledge only",
 )
 _NEGATION_WORDS = {"no", "not", "never", "without", "lacking", "unfamiliar"}
 _ASPIRATIONAL_CUES = (
@@ -179,7 +187,7 @@ def mention_context(text: str, start: int, end: int) -> str:
     suffix = lowered[end : end + 40]
     if re.match(r"\s*[-:(]?\s*(none|no experience|not yet|nil)\b", suffix):
         return "negated"
-    if re.match(r"\s*\(\s*(learning|in progress|beginner)\b", suffix):
+    if re.match(r"\s*[-:(]\s*(learning|in progress|beginner|basic|basics only|novice)\b", suffix):
         return "learning"
 
     def cue_present(cues) -> bool:

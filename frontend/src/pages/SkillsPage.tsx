@@ -55,6 +55,7 @@ export function SkillGapPage() {
             <div className="card">
               <p className="text-sm font-medium text-slate-500">Verified coverage</p>
               <p className="mt-1 text-4xl font-bold">{report.weighted_coverage_percent}%</p>
+              {report.verified_skill_count === 0 && <p className="mt-1 text-xs text-slate-500">No skills verified yet — take an assessment to establish your baseline. Resume and self-reported skills do not count here.</p>}
               <p className="mt-1 text-sm text-slate-500">{report.readiness_note}</p>
             </div>
             <div className="card">
@@ -173,7 +174,7 @@ export function MySkillsPage() {
       {notice && <Notice>{notice}</Notice>}
       <form className="card flex flex-wrap items-end gap-4"
         onSubmit={(e) => { e.preventDefault(); if (skill) selfReport.mutate(); }}>
-        <div className="min-w-[220px] flex-1">
+        <div className="min-w-0 flex-1 sm:min-w-[220px]">
           <label className="label" htmlFor="self-skill">Self-report a skill</label>
           <select id="self-skill" required className="input" value={skill}
             onChange={(e) => setSkill(e.target.value)}>

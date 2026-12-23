@@ -21,3 +21,9 @@ a:focus-visible, button:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* Small-screen safeguards: long words/URLs and media never force horizontal scroll. */
+img, video, canvas, svg { max-width: 100%; }
+.card { overflow-wrap: break-word; }
+.input { min-width: 0; }
+@media (max-width: 400px) { .card { padding: 1rem; } }

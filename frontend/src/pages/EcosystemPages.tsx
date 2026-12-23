@@ -578,7 +578,7 @@ export function NotificationsPage() {
           await network.readAll(); queryClient.invalidateQueries({ queryKey: ['notifications'] });
         }}>Mark all read</button>} />
       {isLoading ? <p className="text-slate-500">Loading…</p>
-        : !data?.items.length ? <EmptyState title="No notifications yet" />
+        : !data?.items.length ? <EmptyState title="No notifications yet">Connection requests, community replies and announcements will appear here.</EmptyState>
         : (
           <ul className="space-y-2">
             {data.items.map((n) => (
@@ -971,7 +971,7 @@ export function CommunitiesPage() {
       <input className="input max-w-xl" placeholder="Search communities" aria-label="Search communities"
         value={q} onChange={(e) => setQ(e.target.value)} />
       {isLoading ? <p className="text-slate-500">Loading communities…</p>
-        : !data?.length ? <EmptyState title="No communities found" />
+        : !data?.length ? <EmptyState title="No communities found">Try a different search, or create the first community for your topic above.</EmptyState>
         : (
           <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {data.map((c: Community) => (
@@ -1606,7 +1606,9 @@ export function EventsPage() {
       {isLoading ? <p className="text-slate-500">Loading events…</p>
         : !data?.length ? (
           <EmptyState title="No upcoming events listed yet">
-            Events here are real submissions from organisers and students — publish one above.
+            Nothing matches these filters right now. Listings are labelled Official (verified organiser)
+            or Community-submitted — SkillBridge never invents events. Clear the filters, check back
+            later, or publish a real event above.
           </EmptyState>
         ) : (
           <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
