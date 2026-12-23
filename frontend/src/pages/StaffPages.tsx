@@ -238,6 +238,7 @@ export function InstitutionsPage() {
       {(institutions ?? []).map((inst) => (
         <InstitutionCard key={inst.id} institution={inst}
           canManage={user?.role === 'platform_admin' || user?.role === 'college_admin'}
+          isPlatformAdmin={user?.role === 'platform_admin'}
           onNotice={setNotice} />
       ))}
       {institutions && institutions.length === 0 && (
@@ -247,9 +248,10 @@ export function InstitutionsPage() {
   );
 }
 
-function InstitutionCard({ institution, canManage, onNotice }: {
+function InstitutionCard({ institution, canManage, isPlatformAdmin, onNotice }: {
   institution: Institution;
   canManage: boolean;
+  isPlatformAdmin: boolean;
   onNotice: (notice: { tone: 'success' | 'error'; text: string }) => void;
 }) {
   const queryClient = useQueryClient();
@@ -261,6 +263,8 @@ function InstitutionCard({ institution, canManage, onNotice }: {
     full_name: '', email: '', password: '', role: 'placement_officer',
   });
   const [removeTarget, setRemoveTarget] = useState<{ user_id: string; full_name: string } | null>(null);
+  const [assignForm, setAssignForm] = useState({ email: '', role: 'placement_officer', department_id: '' });
+  const [editingDept, setEditingDept] = useState<{ id: string; name: string; code: string } | null>(null);
 
   const { data: departments } = useQuery({
     queryKey: ['departments', institution.id],
@@ -304,6 +308,25 @@ function InstitutionCard({ institution, canManage, onNotice }: {
     },
     onError: fail,
   });
+  const assignStaff = useMutation({
+    mutationFn: () => institutionService.assignStaff(institution.id, {
+      email: assignForm.email.trim(),
+      role: assignForm.role,
+      department_id: assignForm.department_id || undefined,
+    }),
+    onSuccess: () => {
+      onNotice({ tone: 'success', text: 'Existing account assigned as staff. Their previous sessions were signed out; they should sign in again.' });
+      setAssignForm({ email: '', role: 'placement_officer', department_id: '' });
+      invalidate();
+    },
+    onError: fail,
+  });
+  const updateDepartment = useMutation({
+    mutationFn: () => institutionService.updateDepartment(
+      institution.id, editingDept!.id, { name: editingDept!.name.trim(), code: editingDept!.code.trim() }),
+    onSuccess: () => { onNotice({ tone: 'success', text: 'Department updated.' }); setEditingDept(null); invalidate(); },
+    onError: fail,
+  });
   const removeStaff = useMutation({
     mutationFn: (userId: string) => institutionService.removeStaff(institution.id, userId),
     onSuccess: () => { onNotice({ tone: 'success', text: 'Staff access removed.' }); setRemoveTarget(null); invalidate(); },
@@ -337,10 +360,34 @@ function InstitutionCard({ institution, canManage, onNotice }: {
         <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Departments</h3>
         <div className="mt-2 flex flex-wrap gap-2">
           {(departments ?? []).map((d) => (
-            <span key={d.id} className="rounded-full bg-slate-100 px-3 py-1 text-sm">{d.name} ({d.code})</span>
+            <span key={d.id} className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-sm">
+              {d.name} ({d.code})
+              {canManage && (
+                <button type="button" className="font-semibold text-indigo-600"
+                  aria-label={`Edit department ${d.name}`}
+                  onClick={() => setEditingDept({ id: d.id, name: d.name, code: d.code })}>
+                  Edit
+                </button>
+              )}
+            </span>
           ))}
           {departments && departments.length === 0 && <p className="text-sm text-slate-500">No departments yet.</p>}
         </div>
+        {canManage && editingDept && (
+          <form className="mt-3 flex flex-wrap items-center gap-3"
+            onSubmit={(e) => { e.preventDefault(); updateDepartment.mutate(); }}>
+            <label className="sr-only" htmlFor={`edit-dept-name-${institution.id}`}>Edit department name</label>
+            <input id={`edit-dept-name-${institution.id}`} required className="input max-w-xs"
+              value={editingDept.name}
+              onChange={(e) => setEditingDept({ ...editingDept, name: e.target.value })} />
+            <label className="sr-only" htmlFor={`edit-dept-code-${institution.id}`}>Edit department code</label>
+            <input id={`edit-dept-code-${institution.id}`} required className="input max-w-[140px]"
+              value={editingDept.code}
+              onChange={(e) => setEditingDept({ ...editingDept, code: e.target.value })} />
+            <button className="btn-primary !py-1.5" disabled={updateDepartment.isPending}>Save department</button>
+            <button type="button" className="btn-secondary !py-1.5" onClick={() => setEditingDept(null)}>Cancel</button>
+          </form>
+        )}
         {canManage && (
           <form className="mt-4 flex flex-wrap gap-3"
             onSubmit={(e) => { e.preventDefault(); createDepartment.mutate(); }}>
@@ -397,10 +444,39 @@ function InstitutionCard({ institution, canManage, onNotice }: {
               <select className="input" aria-label="Staff role" value={staffForm.role}
                 onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}>
                 <option value="placement_officer">Placement Officer</option>
-                <option value="college_admin">College Administrator</option>
+                {isPlatformAdmin && <option value="college_admin">College Administrator</option>}
               </select>
               <button className="btn-primary sm:col-span-2" disabled={createStaff.isPending}>
                 Create staff account
+              </button>
+            </form>
+            <form className="mt-5 grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2"
+              onSubmit={(e) => { e.preventDefault(); assignStaff.mutate(); }}>
+              <div className="sm:col-span-2">
+                <h4 className="font-medium">Assign an existing account as staff</h4>
+                <p className="mt-0.5 text-sm text-slate-500">
+                  The account must already exist, be active, and not belong to another
+                  institution. Assigning changes their role and signs out their sessions.
+                  {!isPlatformAdmin && ' Only a platform administrator can assign a college administrator or reassign existing staff.'}
+                </p>
+              </div>
+              <input required type="email" className="input" placeholder="Existing account email"
+                aria-label="Existing account email" value={assignForm.email}
+                onChange={(e) => setAssignForm({ ...assignForm, email: e.target.value })} />
+              <select className="input" aria-label="Assigned staff role" value={assignForm.role}
+                onChange={(e) => setAssignForm({ ...assignForm, role: e.target.value })}>
+                <option value="placement_officer">Placement Officer</option>
+                {isPlatformAdmin && <option value="college_admin">College Administrator</option>}
+              </select>
+              <select className="input" aria-label="Assigned department" value={assignForm.department_id}
+                onChange={(e) => setAssignForm({ ...assignForm, department_id: e.target.value })}>
+                <option value="">No department</option>
+                {(departments ?? []).map((d) => (
+                  <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
+                ))}
+              </select>
+              <button className="btn-secondary" disabled={assignStaff.isPending}>
+                Assign existing account
               </button>
             </form>
           </div>

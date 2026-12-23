@@ -53,6 +53,19 @@ export const institutionService = {
     api(`/institutions/${institutionId}/staff`, { method: 'POST', body: JSON.stringify(body) }),
   removeStaff: (institutionId: string, userId: string) =>
     api(`/institutions/${institutionId}/staff/${userId}`, { method: 'DELETE' }),
+  assignStaff: (
+    institutionId: string,
+    body: { email: string; role: string; department_id?: string },
+  ) =>
+    api(`/institutions/${institutionId}/staff/assign`, {
+      method: 'POST', body: JSON.stringify(body),
+    }),
+  updateDepartment: (
+    institutionId: string, departmentId: string, body: { name: string; code: string },
+  ) =>
+    api<Department>(`/institutions/${institutionId}/departments/${departmentId}`, {
+      method: 'PATCH', body: JSON.stringify(body),
+    }),
 };
 
 export const accountService = {

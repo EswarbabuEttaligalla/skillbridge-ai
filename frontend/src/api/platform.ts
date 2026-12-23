@@ -47,7 +47,7 @@ export interface GapReport {
 }
 export interface Career {
   id: string; name: string; description: string; fundamentals: string[];
-  requirements: Array<{ skill: string; required_proficiency: number; is_preferred: boolean }>;
+  requirements: Array<{ skill: string; required_proficiency: number; is_preferred: boolean; weight?: number }>;
 }
 export interface Attempt {
   id: string; category: string; status: string; total_questions: number;
@@ -135,6 +135,13 @@ export const platform = {
       method: 'POST', body: JSON.stringify({ resume_id: resumeId, job_description_id: jdId }),
     }),
   careers: () => api<Career[]>('/careers'),
+  updateCareerRequirement: (
+    roleName: string,
+    body: { skill: string; required_proficiency: number; is_preferred: boolean; weight: number },
+  ) =>
+    api(`/careers/${encodeURIComponent(roleName)}/requirements`, {
+      method: 'PUT', body: JSON.stringify(body),
+    }),
   taxonomy: () => api<Array<{ category: string; skills: Array<{ name: string }> }>>('/skills/taxonomy'),
   mySkills: () => api<{ skills: Array<{ skill: string; verified_proficiency: number | null;
     evidence: Array<{ type: string; proficiency: number; confidence: number }> }>; note: string }>('/students/me/skills'),

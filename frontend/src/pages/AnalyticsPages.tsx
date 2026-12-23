@@ -161,6 +161,9 @@ export function AdminPage() {
   const [reportStatus, setReportStatus] = useState('open');
   const [announcement, setAnnouncement] = useState({ title: '', body: '', audience: 'all' });
   const [announcementPage, setAnnouncementPage] = useState(0);
+  const [careerRole, setCareerRole] = useState('');
+  const [reqEdits, setReqEdits] = useState<Record<string, { proficiency: string; preferred: boolean; weight: string }>>({});
+  const [newReq, setNewReq] = useState({ skill: '', proficiency: '5', preferred: false, weight: '1' });
 
   const overview = useQuery({ queryKey: ['admin-overview'], queryFn: platform.adminOverview });
   const requests = useQuery({
@@ -197,6 +200,12 @@ export function AdminPage() {
     queryFn: () => platform.adminAnnouncements({ limit: 20, offset: announcementPage * 20 }),
     enabled: tab === 'announcements',
   });
+  const careers = useQuery({
+    queryKey: ['careers'], queryFn: platform.careers, enabled: tab === 'careers',
+  });
+  const taxonomy = useQuery({
+    queryKey: ['taxonomy'], queryFn: platform.taxonomy, enabled: tab === 'careers',
+  });
   const config = useQuery({
     queryKey: ['admin-config'], queryFn: platform.adminConfig, enabled: tab === 'system',
   });
@@ -218,6 +227,7 @@ export function AdminPage() {
     ['reports', `Reports${overview.data ? ` (${overview.data.open_reports ?? 0} open)` : ''}`],
     ['events', 'Events & opportunities'],
     ['announcements', 'Announcements'],
+    ['careers', 'Career requirements'],
     ['system', 'System & email'],
     ['audit', 'Audit logs'],
   ];
@@ -557,6 +567,116 @@ export function AdminPage() {
           )}
         </section>
       )}
+
+      {tab === 'careers' && (() => {
+        const role = (careers.data ?? []).find((c) => c.name === careerRole) ?? careers.data?.[0];
+        const skillNames = (taxonomy.data ?? []).flatMap((g) => g.skills.map((sk) => sk.name));
+        const editFor = (r: { skill: string; required_proficiency: number; is_preferred: boolean; weight?: number }) =>
+          reqEdits[r.skill] ?? {
+            proficiency: String(r.required_proficiency),
+            preferred: r.is_preferred,
+            weight: String(r.weight ?? 1),
+          };
+        const saveReq = (skill: string, proficiency: string, preferred: boolean, weight: string) => {
+          const prof = Number(proficiency);
+          const w = Number(weight);
+          if (!role || !(prof >= 1 && prof <= 10) || !(w > 0 && w <= 3)) {
+            setNotice('Proficiency must be 1–10 and weight must be above 0 and at most 3.');
+            return;
+          }
+          act(
+            () => platform.updateCareerRequirement(role.name, {
+              skill, required_proficiency: prof, is_preferred: preferred, weight: w,
+            }),
+            `${skill} requirement updated for ${role.name}. Student skill gaps use the new values immediately.`,
+          );
+        };
+        return (
+          <section className="card space-y-4">
+            <h2 className="font-semibold">Career role skill requirements</h2>
+            <p className="text-sm text-slate-500">
+              Required proficiency is on the 0–10 verified scale (gap = required − verified).
+              Preferred skills and weights affect priority ordering, never verified proficiency.
+            </p>
+            {careers.isLoading ? <p className="text-slate-500">Loading career roles…</p>
+              : careers.error ? <Notice tone="error">Could not load career roles.</Notice>
+              : role && (
+                <>
+                  <div>
+                    <label className="label" htmlFor="career-role">Career role</label>
+                    <select id="career-role" className="input max-w-md" value={role.name}
+                      onChange={(e) => { setCareerRole(e.target.value); setReqEdits({}); }}>
+                      {(careers.data ?? []).map((c) => (
+                        <option key={c.id} value={c.name}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <ul className="divide-y divide-slate-100 text-sm">
+                    {role.requirements.map((r) => {
+                      const edit = editFor(r);
+                      return (
+                        <li key={r.skill} className="flex flex-wrap items-center gap-3 py-2.5">
+                          <span className="min-w-[160px] font-medium">{r.skill}</span>
+                          <label className="flex items-center gap-1.5 text-slate-500">
+                            Required
+                            <input type="number" min={1} max={10} step={0.5} className="input !w-20 !py-1"
+                              aria-label={`Required proficiency for ${r.skill}`}
+                              value={edit.proficiency}
+                              onChange={(e) => setReqEdits({ ...reqEdits, [r.skill]: { ...edit, proficiency: e.target.value } })} />
+                          </label>
+                          <label className="flex items-center gap-1.5 text-slate-500">
+                            Weight
+                            <input type="number" min={0.1} max={3} step={0.1} className="input !w-20 !py-1"
+                              aria-label={`Weight for ${r.skill}`}
+                              value={edit.weight}
+                              onChange={(e) => setReqEdits({ ...reqEdits, [r.skill]: { ...edit, weight: e.target.value } })} />
+                          </label>
+                          <label className="flex items-center gap-1.5 text-slate-500">
+                            <input type="checkbox" checked={edit.preferred}
+                              aria-label={`Preferred ${r.skill}`}
+                              onChange={(e) => setReqEdits({ ...reqEdits, [r.skill]: { ...edit, preferred: e.target.checked } })} />
+                            Preferred
+                          </label>
+                          <button type="button" className="btn-secondary !py-1.5"
+                            onClick={() => saveReq(r.skill, edit.proficiency, edit.preferred, edit.weight)}>
+                            Save
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <form className="flex flex-wrap items-end gap-3 border-t border-slate-100 pt-4"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      saveReq(newReq.skill.trim(), newReq.proficiency, newReq.preferred, newReq.weight);
+                    }}>
+                    <div>
+                      <label className="label" htmlFor="new-req-skill">Add skill requirement</label>
+                      <input id="new-req-skill" className="input" list="skill-taxonomy"
+                        placeholder="Skill name (from taxonomy)" required value={newReq.skill}
+                        onChange={(e) => setNewReq({ ...newReq, skill: e.target.value })} />
+                      <datalist id="skill-taxonomy">
+                        {skillNames.map((name) => <option key={name} value={name} />)}
+                      </datalist>
+                    </div>
+                    <label className="flex items-center gap-1.5 text-sm text-slate-500">
+                      Required
+                      <input type="number" min={1} max={10} step={0.5} className="input !w-20"
+                        aria-label="New requirement proficiency" value={newReq.proficiency}
+                        onChange={(e) => setNewReq({ ...newReq, proficiency: e.target.value })} />
+                    </label>
+                    <label className="flex items-center gap-1.5 text-sm text-slate-500">
+                      <input type="checkbox" checked={newReq.preferred}
+                        onChange={(e) => setNewReq({ ...newReq, preferred: e.target.checked })} />
+                      Preferred
+                    </label>
+                    <button type="submit" className="btn-primary">Add requirement</button>
+                  </form>
+                </>
+              )}
+          </section>
+        );
+      })()}
 
       {tab === 'system' && (
         <section className="grid gap-5 xl:grid-cols-2">
