@@ -32,6 +32,18 @@ def _profile(db: Session, user_id: uuid.UUID) -> StudentProfile | None:
     return db.scalar(select(StudentProfile).where(StudentProfile.user_id == user_id))
 
 
+def _blocked_ids(db: Session, user_id: uuid.UUID) -> set:
+    """Users blocked in either direction — hidden from each other everywhere."""
+    from app.models.ecosystem import Block
+
+    blocked = set()
+    for r in db.scalars(
+        select(Block).where((Block.blocker_id == user_id) | (Block.blocked_id == user_id))
+    ):
+        blocked.add(r.blocked_id if r.blocker_id == user_id else r.blocker_id)
+    return blocked
+
+
 def target_role(db: Session, user_id: uuid.UUID) -> str:
     profile = _profile(db, user_id)
     if profile:
@@ -749,12 +761,17 @@ def community_intelligence(db: Session, user: User) -> dict:
     from app.services.catalogue import student_evidence_bulk
 
     ctx = mentor_context(db, user)
-    posts = db.scalars(
-        select(CommunityPost)
-        .where(CommunityPost.is_removed.is_(False))
-        .order_by(CommunityPost.created_at.desc())
-        .limit(100)
-    ).all()
+    blocked = _blocked_ids(db, user.id)
+    posts = [
+        p
+        for p in db.scalars(
+            select(CommunityPost)
+            .where(CommunityPost.is_removed.is_(False))
+            .order_by(CommunityPost.created_at.desc())
+            .limit(100)
+        ).all()
+        if p.author_id not in blocked
+    ]
     answered = {c.post_id for c in db.scalars(select(PostComment).where(PostComment.is_removed.is_(False)))}
     unanswered = [p for p in posts if p.id not in answered and p.kind == "question"][:10]
     # Knowledgeable answerers: public students verified in unanswered tags.
@@ -763,7 +780,11 @@ def community_intelligence(db: Session, user: User) -> dict:
     if wanted:
         from app.models.entities import Role
 
-        cands = db.scalars(select(User).where(User.role == Role.student, User.id != user.id).limit(300)).all()
+        cands = db.scalars(
+            select(User)
+            .where(User.role == Role.student, User.id != user.id, User.is_active.is_(True))
+            .limit(300)
+        ).all()
         profiles = {
             p.user_id: p
             for p in db.scalars(
@@ -775,7 +796,9 @@ def community_intelligence(db: Session, user: User) -> dict:
         }
         ev = student_evidence_bulk(db, [c.id for c in cands if c.id in profiles])
         for cand in cands:
-            if cand.id not in profiles:
+            if cand.id not in profiles or cand.id in blocked:
+                continue
+            if not (profiles[cand.id].visibility or {}).get("skills", True):
                 continue
             verified = {
                 n for n, e in ev.get(cand.id, {}).items() if e.get("verified_proficiency") is not None
@@ -841,6 +864,8 @@ def community_intelligence(db: Session, user: User) -> dict:
         .order_by(CollabProject.created_at.desc())
         .limit(50)
     ):
+        if p.owner_id in blocked:
+            continue
         overlap = [s for s in (p.required_skills or []) if s.lower() in gap_skills]
         verified = set(ctx["verified_facts"]["verified_skills"])
         can_help = [s for s in (p.required_skills or []) if s in verified]
@@ -893,15 +918,22 @@ def community_intelligence(db: Session, user: User) -> dict:
     }
 
 
-def duplicate_candidates(db: Session, title: str, body: str, limit: int = 5) -> list[dict]:
+def duplicate_candidates(
+    db: Session, title: str, body: str, limit: int = 5, user: User | None = None
+) -> list[dict]:
     from app.models.ecosystem import CommunityPost
 
-    posts = db.scalars(
-        select(CommunityPost)
-        .where(CommunityPost.is_removed.is_(False))
-        .order_by(CommunityPost.created_at.desc())
-        .limit(200)
-    ).all()
+    blocked = _blocked_ids(db, user.id) if user else set()
+    posts = [
+        p
+        for p in db.scalars(
+            select(CommunityPost)
+            .where(CommunityPost.is_removed.is_(False))
+            .order_by(CommunityPost.created_at.desc())
+            .limit(200)
+        ).all()
+        if p.author_id not in blocked
+    ]
     scored = []
     for p in posts:
         sim = _similarity(f"{title} {body}", f"{p.title} {p.body}")

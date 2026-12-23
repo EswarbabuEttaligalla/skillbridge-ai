@@ -1786,7 +1786,7 @@ def suggest_post_tags(
     return {
         "engine": "local-deterministic-nlp",
         "suggested_tags": suggest_tags(payload.title, payload.body),
-        "possible_duplicates": duplicate_candidates(db, payload.title, payload.body),
+        "possible_duplicates": duplicate_candidates(db, payload.title, payload.body, user=user),
     }
 
 
