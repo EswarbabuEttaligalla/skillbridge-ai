@@ -51,3 +51,22 @@ def test_admin_configuration_ai_engine_local(client, admin_headers):
     assert body["ai_engine"] == "local-deterministic-nlp"
     assert body["external_ai_calls"] is False
     assert "openai" not in res.text.lower()
+
+
+def test_seed_admin_empty_name_falls_back(client, monkeypatch):
+    import scripts.seed_admin as seed
+    from app.db.session import SessionLocal
+    from app.services import core as svc
+
+    monkeypatch.setenv("SEED_ADMIN_EMAIL", "seeded-admin@example.com")
+    monkeypatch.setenv("SEED_ADMIN_PASSWORD", "GranitePeak88!Long")
+    monkeypatch.setenv("SEED_ADMIN_NAME", "   ")
+    monkeypatch.delenv("SEED_ADMIN_ALLOW_ADDITIONAL", raising=False)
+    seed.main()
+    db = SessionLocal()
+    try:
+        admin = svc.get_user_by_email(db, "seeded-admin@example.com")
+        assert admin is not None
+        assert admin.full_name == "Platform Admin"
+    finally:
+        db.close()

@@ -6,6 +6,7 @@ import { profileService, studentService } from '../api/services';
 import { platform } from '../api/platform';
 import { Notice, PageHeader } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { displayName, firstName } from '../utils/displayName';
 import { CollegePicker, EcosystemDashboardWidgets } from './EcosystemPages';
 import { announcements, eco, type College } from '../api/ecosystem';
 
@@ -50,7 +51,7 @@ function StudentDashboard() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={`Hello, ${user?.full_name.split(' ')[0]}`}
+      <PageHeader title={`Hello, ${firstName(user)}`}
         subtitle={profile.institution_name
           ? `${profile.institution_name}${profile.department_name ? ` · ${profile.department_name}` : ''}`
           : 'Your career-readiness workspace'} />
@@ -152,7 +153,9 @@ function StaffDashboard() {
     <div className="space-y-6">
       <header>
         <h1 className="text-3xl font-bold">Overview</h1>
-        <p className="mt-1 text-slate-500">Welcome, {user?.full_name}. You only see students from your institution.</p>
+        <p className="mt-1 text-slate-500">Welcome, {displayName(user)}. {user?.role === 'platform_admin'
+          ? 'You have platform-wide visibility across all institutions.'
+          : 'You only see students from your institution.'}</p>
       </header>
       <section className="grid gap-5 sm:grid-cols-2">
         <div className="card">

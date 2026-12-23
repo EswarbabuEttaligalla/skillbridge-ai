@@ -6,6 +6,7 @@ import {
 import { downloadFile, platform } from '../api/platform';
 import { institutionService } from '../api/services';
 import { useAuth } from '../context/AuthContext';
+import { displayName } from '../utils/displayName';
 import { EmptyState, Notice, PageHeader } from '../components/ui';
 
 const COLOURS = ['#4f46e5', '#0d9488', '#f59e0b', '#ec4899', '#64748b', '#84cc16', '#06b6d4'];
@@ -214,7 +215,7 @@ export function AdminPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Platform Administration"
-        subtitle={`Signed in as ${user?.full_name}. College approvals, users, moderation and system health.`} />
+        subtitle={`Signed in as ${displayName(user)}. College approvals, users, moderation and system health.`} />
       {notice && <Notice>{notice}</Notice>}
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Administration sections">
         {tabs.map(([key, label]) => (

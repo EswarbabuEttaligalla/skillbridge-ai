@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useAuth } from '../context/AuthContext';
 import { accountService } from '../api/services';
 import type { Role } from '../types';
+import { displayName } from '../utils/displayName';
 
 interface NavItem { to: string; label: string; phase?: string }
 
@@ -132,7 +133,7 @@ export default function Layout() {
 
   if (!user) return null;
   const nav = user.role === 'student' ? STUDENT_NAV : user.role === 'platform_admin' ? ADMIN_NAV : STAFF_NAV;
-  const initials = user.full_name.split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase();
+  const initials = displayName(user).split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase();
   const signOut = async () => { await logout(); navigate('/login'); };
 
   return (
@@ -149,7 +150,7 @@ export default function Layout() {
           <NavList items={nav} />
         </div>
         <div className="border-t border-slate-200 pt-4">
-          <p className="truncate text-sm font-semibold">{user.full_name}</p>
+          <p className="truncate text-sm font-semibold">{displayName(user)}</p>
           <p className="truncate text-xs text-slate-500">{ROLE_LABEL[user.role]}</p>
         </div>
       </aside>
@@ -169,7 +170,7 @@ export default function Layout() {
             <div className="flex-1 overflow-y-auto">
               <NavList items={nav} onNavigate={() => setDrawerOpen(false)} />
             </div>
-            <p className="border-t border-slate-200 pt-4 text-sm font-semibold">{user.full_name}</p>
+            <p className="border-t border-slate-200 pt-4 text-sm font-semibold">{displayName(user)}</p>
             <p className="text-xs text-slate-500">{ROLE_LABEL[user.role]}</p>
           </aside>
         </div>
@@ -197,7 +198,7 @@ export default function Layout() {
                 {initials}
               </span>
               <span className="hidden text-left sm:block">
-                <span className="block max-w-[160px] truncate text-sm font-semibold leading-tight">{user.full_name}</span>
+                <span className="block max-w-[160px] truncate text-sm font-semibold leading-tight">{displayName(user)}</span>
                 <span className="block max-w-[160px] truncate text-xs text-slate-500">{user.email}</span>
               </span>
               <span aria-hidden="true" className="text-slate-400">▾</span>

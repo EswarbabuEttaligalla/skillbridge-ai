@@ -30,7 +30,9 @@ from app.services import core as svc  # noqa: E402
 def main() -> None:
     email = (os.environ.get("SEED_ADMIN_EMAIL") or "").strip().lower()
     password = os.environ.get("SEED_ADMIN_PASSWORD") or ""
-    name = os.environ.get("SEED_ADMIN_NAME", "Platform Admin")
+    # Empty/whitespace secret (e.g. unset GitHub secret mapped to "") must
+    # fall back too, not only a completely unset variable.
+    name = (os.environ.get("SEED_ADMIN_NAME") or "").strip() or "Platform Admin"
     allow_additional = os.environ.get("SEED_ADMIN_ALLOW_ADDITIONAL", "").lower() == "true"
     if not email or "@" not in email or len(password) < 12:
         raise SystemExit(
