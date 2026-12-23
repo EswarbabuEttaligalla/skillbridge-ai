@@ -106,6 +106,24 @@ def is_blocked(db: Session, a: uuid.UUID, b: uuid.UUID) -> bool:
     return b in blocked_ids(db, a)
 
 
+def verified_institution_ids(db: Session, user_id: uuid.UUID) -> set[uuid.UUID]:
+    """Institutions the user verifiably belongs to (staff memberships and
+    join-code/approved student affiliations; never self-selected)."""
+    return {
+        m.institution_id
+        for m in svc.memberships_of(db, user_id)
+        if m.affiliation_status == "verified"
+    }
+
+
+def require_own_verified_institution(db: Session, user: User, institution_id) -> None:
+    if institution_id is not None and institution_id not in verified_institution_ids(db, user.id):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "institution_id must be your own verified institution, or null",
+        )
+
+
 def connection_between(db: Session, a: uuid.UUID, b: uuid.UUID) -> Connection | None:
     return db.scalar(select(Connection).where(Connection.pair_key == pair_key(a, b)))
 
@@ -1871,6 +1889,7 @@ class CommunityIn(BaseModel):
 
 @router.post("/communities", status_code=status.HTTP_201_CREATED)
 def create_community(payload: CommunityIn, user: User = Depends(student_only), db: Session = Depends(get_db)):
+    require_own_verified_institution(db, user, payload.institution_id)
     slug = re.sub(r"[^a-z0-9]+", "-", payload.name.lower()).strip("-")[:100] or "community"
     base, n = slug, 1
     while db.scalar(select(Community).where(Community.slug == slug)):
@@ -2123,7 +2142,8 @@ def my_bookmarks(user: User = Depends(student_only), db: Session = Depends(get_d
         .where(Bookmark.user_id == user.id, CommunityPost.is_removed.is_(False))
         .order_by(Bookmark.created_at.desc())
     )
-    return [post_out(db, user, p) for p in rows]
+    blocked = blocked_ids(db, user.id)
+    return [post_out(db, user, p) for p in rows if p.author_id not in blocked]
 
 
 @router.delete("/posts/{post_id}")
@@ -2603,17 +2623,41 @@ def create_event(payload: EventIn, user: User = Depends(get_current_user), db: S
     """Listings are always user/organiser-submitted — never fabricated.
     Staff/platform listings tied to their institution are 'official';
     student submissions are labelled 'community' until verified."""
+    # Date validation (naive datetimes are treated as UTC).
+    def _aware(dt):
+        return dt.replace(tzinfo=UTC) if dt and dt.tzinfo is None else dt
+
+    starts_at = _aware(payload.starts_at)
+    if starts_at < datetime.now(UTC) - timedelta(days=1):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Event start date cannot be in the past"
+        )
+    if payload.ends_at and _aware(payload.ends_at) <= starts_at:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Event end must be after its start"
+        )
+    if payload.registration_deadline and _aware(payload.registration_deadline) > starts_at:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Registration deadline cannot be after the event starts",
+        )
     status_value = "community"
     if user.role == Role.platform_admin:
+        if payload.institution_id and not db.get(Institution, payload.institution_id):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown institution")
         status_value = "official"
     elif user.role in (Role.college_admin, Role.placement_officer):
-        if payload.institution_id and payload.institution_id in svc.institution_ids_of(db, user.id):
+        if payload.institution_id and payload.institution_id in verified_institution_ids(db, user.id):
             status_value = "official"
         else:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "Staff listings must belong to your institution",
             )
+    else:
+        # Students may only attach their own verified institution (or none);
+        # the listing stays "community" until verified.
+        require_own_verified_institution(db, user, payload.institution_id)
     e = Event(organizer_id=user.id, verification_status=status_value, **payload.model_dump())
     db.add(e)
     db.commit()
@@ -2695,7 +2739,7 @@ def admin_remove_event(
 @router.post("/events/{event_id}/register")
 def register_event(event_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
     e = db.get(Event, event_id)
-    if not e:
+    if not e or is_blocked(db, user.id, e.organizer_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
     if e.registration_deadline:
         deadline = e.registration_deadline
@@ -2751,7 +2795,7 @@ def cancel_registration(
 @router.post("/events/{event_id}/save")
 def save_event(event_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
     e = db.get(Event, event_id)
-    if not e:
+    if not e or is_blocked(db, user.id, e.organizer_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
     row = db.scalar(select(SavedEvent).where(SavedEvent.event_id == e.id, SavedEvent.user_id == user.id))
     if row:
@@ -2884,6 +2928,14 @@ def message_history(
 
 class MessageIn(BaseModel):
     body: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("body")
+    @classmethod
+    def _strip_body(cls, value):
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Message cannot be empty")
+        return cleaned
 
 
 @router.post(

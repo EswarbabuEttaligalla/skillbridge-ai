@@ -897,6 +897,8 @@ def community_intelligence(db: Session, user: User) -> dict:
     now = datetime.datetime.now(datetime.UTC)
     events = []
     for e in db.scalars(select(Event).order_by(Event.starts_at.asc()).limit(50)):
+        if e.organizer_id in blocked:
+            continue
         starts = e.starts_at
         if starts and starts.tzinfo is None:
             starts = starts.replace(tzinfo=datetime.UTC)
