@@ -36,6 +36,8 @@ jobs:
           alembic upgrade head
           alembic downgrade -1
           alembic upgrade head
+          # Fail on model/migration drift (missing constraints/indexes).
+          alembic check
       - run: python -m pytest tests -q
   frontend:
     runs-on: ubuntu-latest
