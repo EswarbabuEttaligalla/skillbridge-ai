@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     expose_dev_tokens: bool = False
     auth_rate_limit_per_minute: int = 30
     ai_rate_limit_per_minute: int = 60
+    # Per-account failed-login throttle (credential stuffing), plus
+    # tighter buckets for token/password endpoints. Refresh is generous:
+    # the frontend calls it on session restore and access-token expiry.
+    login_failed_rate_limit_per_minute: int = 10
+    sensitive_auth_rate_limit_per_minute: int = 10
+    refresh_rate_limit_per_minute: int = 60
     # Email: "console" logs that a message would be sent (never the token);
     # a real provider plugs into app/services/email.py without auth changes.
     email_provider: str = "console"

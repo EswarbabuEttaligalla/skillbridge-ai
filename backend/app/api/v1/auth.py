@@ -8,7 +8,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.permissions import auth_rate_limit, get_current_user
+from app.core.permissions import (
+    auth_rate_limit,
+    change_password_rate_limit,
+    clear_rate_limit,
+    get_current_user,
+    rate_limit_count,
+    record_rate_limit_hit,
+    refresh_rate_limit,
+    sensitive_auth_rate_limit,
+)
 from app.core.security import (
     create_access_token,
     hash_password,
@@ -167,12 +176,33 @@ def register(
 
 @router.post("/login", response_model=TokenOut, dependencies=[Depends(auth_rate_limit)])
 def login(payload: LoginIn, response: Response, db: Session = Depends(get_db)):
-    user = svc.authenticate(db, payload.email, payload.password)
+    # Per-account failed-login throttle (in addition to the per-IP limit):
+    # distributed credential stuffing against one account is capped, and a
+    # successful login clears the counter. Email is hashed in the key.
+    import hashlib
+
+    account_key = "login-failed:" + hashlib.sha256(payload.email.strip().lower().encode()).hexdigest()[:32]
+    if rate_limit_count(account_key) >= get_settings().login_failed_rate_limit_per_minute:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many failed login attempts for this account; please wait a minute",
+        )
+    try:
+        user = svc.authenticate(db, payload.email, payload.password)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            record_rate_limit_hit(account_key)
+        raise
+    clear_rate_limit(account_key)
     svc.audit(db, user.id, "auth.login", str(user.id))
     return _token_response(response, db, user)
 
 
-@router.post("/refresh", response_model=TokenOut, dependencies=[Depends(csrf_protect)])
+@router.post(
+    "/refresh",
+    response_model=TokenOut,
+    dependencies=[Depends(csrf_protect), Depends(refresh_rate_limit)],
+)
 def refresh(
     response: Response,
     payload: RefreshIn | None = None,
@@ -223,7 +253,7 @@ def me(user: User = Depends(get_current_user)):
     return user
 
 
-@router.post("/verify-email")
+@router.post("/verify-email", dependencies=[Depends(sensitive_auth_rate_limit)])
 def verify_email(payload: TokenActionIn, db: Session = Depends(get_db)):
     user = svc.consume_auth_token(db, payload.token, "verify_email")
     user.is_email_verified = True
@@ -251,7 +281,7 @@ def forgot_password(payload: ForgotPasswordIn, background: BackgroundTasks, db: 
     return body
 
 
-@router.post("/reset-password")
+@router.post("/reset-password", dependencies=[Depends(sensitive_auth_rate_limit)])
 def reset_password(payload: ResetPasswordIn, db: Session = Depends(get_db)):
     user = svc.consume_auth_token(db, payload.token, "reset_password")
     problem = validate_password_strength(payload.new_password, email=user.email, full_name=user.full_name)
@@ -265,7 +295,7 @@ def reset_password(payload: ResetPasswordIn, db: Session = Depends(get_db)):
     return {"detail": "Password updated; please log in again"}
 
 
-@router.post("/change-password")
+@router.post("/change-password", dependencies=[Depends(change_password_rate_limit)])
 def change_password(
     payload: ChangePasswordIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):

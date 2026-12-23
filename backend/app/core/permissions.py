@@ -125,6 +125,83 @@ def auth_rate_limit(request: Request) -> None:
     _enforce_rate_limit(key, settings.auth_rate_limit_per_minute)
 
 
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def sensitive_auth_rate_limit(request: Request) -> None:
+    """Tighter per-IP bucket for verify/reset token endpoints."""
+    settings = get_settings()
+    _enforce_rate_limit(
+        f"sensitive:{_client_ip(request)}:{request.url.path}",
+        settings.sensitive_auth_rate_limit_per_minute,
+    )
+
+
+def refresh_rate_limit(request: Request) -> None:
+    settings = get_settings()
+    _enforce_rate_limit(f"refresh:{_client_ip(request)}", settings.refresh_rate_limit_per_minute)
+
+
+def change_password_rate_limit(request: Request, user: User = Depends(get_current_user)) -> None:
+    """Per-account bucket: current-password guessing is throttled."""
+    settings = get_settings()
+    _enforce_rate_limit(f"change-password:{user.id}", settings.sensitive_auth_rate_limit_per_minute)
+
+
+# --- peek/record/clear primitives for per-account failed-login throttling ---
+def rate_limit_count(key: str) -> int:
+    settings = get_settings()
+    if settings.rate_limit_backend.lower() == "redis":
+        try:
+            import time as _time
+
+            client = _get_redis()
+            now_ms = int(_time.time() * 1000)
+            pipe = client.pipeline()
+            pipe.zremrangebyscore(f"ratelimit:{key}", 0, now_ms - 60_000)
+            pipe.zcard(f"ratelimit:{key}")
+            _removed, count = pipe.execute()
+            return int(count)
+        except Exception:
+            logger.warning("Redis rate limiter unavailable; using in-memory fallback")
+    now = time.monotonic()
+    window = _hits[key]
+    while window and window[0] < now - 60:
+        window.popleft()
+    return len(window)
+
+
+def record_rate_limit_hit(key: str) -> None:
+    settings = get_settings()
+    if settings.rate_limit_backend.lower() == "redis":
+        try:
+            import time as _time
+            import uuid as _uuid
+
+            client = _get_redis()
+            now_ms = int(_time.time() * 1000)
+            pipe = client.pipeline()
+            pipe.zadd(f"ratelimit:{key}", {f"{now_ms}-{_uuid.uuid4().hex}": now_ms})
+            pipe.pexpire(f"ratelimit:{key}", 60_000)
+            pipe.execute()
+            return
+        except Exception:
+            logger.warning("Redis rate limiter unavailable; using in-memory fallback")
+    _hits[key].append(time.monotonic())
+
+
+def clear_rate_limit(key: str) -> None:
+    settings = get_settings()
+    if settings.rate_limit_backend.lower() == "redis":
+        try:
+            _get_redis().delete(f"ratelimit:{key}")
+            return
+        except Exception:
+            logger.warning("Redis rate limiter unavailable; using in-memory fallback")
+    _hits.pop(key, None)
+
+
 def ai_rate_limit(request: Request, user: User = Depends(get_current_user)) -> None:
     """Per-user rate limit for AI/intelligence endpoints.
 
