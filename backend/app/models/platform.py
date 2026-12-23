@@ -205,6 +205,24 @@ class AssessmentAnswer(Base, TimestampMixin):
     feedback: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
 
+class AssessmentServedQuestion(Base, TimestampMixin):
+    """Questions actually served to an attempt; answers are bound to these
+    so a client cannot answer (and farm) questions it was never shown."""
+
+    __tablename__ = "assessment_served_questions"
+    __table_args__ = (
+        UniqueConstraint("attempt_id", "question_id", name="uq_attempt_served_question"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    attempt_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("assessment_attempts.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    question_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("assessment_questions.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+
+
 class Roadmap(Base, TimestampMixin):
     __tablename__ = "roadmaps"
 

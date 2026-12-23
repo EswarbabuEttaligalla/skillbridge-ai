@@ -3,7 +3,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import ai_rate_limit, get_current_user, require_roles
@@ -13,6 +13,7 @@ from app.models.platform import (
     AssessmentAnswer,
     AssessmentAttempt,
     AssessmentQuestion,
+    AssessmentServedQuestion,
     CareerRole,
     EvidenceType,
     RoleSkillRequirement,
@@ -226,6 +227,20 @@ def assessment_categories(user: User = Depends(student_only), db: Session = Depe
     return {"categories": ASSESSMENT_CATEGORIES}
 
 
+def _available_pool(db: Session, category: str) -> list[AssessmentQuestion]:
+    """Active questions that can be served in this deployment."""
+    return [
+        q
+        for q in db.scalars(
+            select(AssessmentQuestion).where(
+                AssessmentQuestion.category == category,
+                AssessmentQuestion.is_active.is_(True),
+            )
+        )
+        if sandbox_enabled() or q.question_type not in ("coding", "sql")
+    ]
+
+
 @router.post("/assessments/attempts", status_code=status.HTTP_201_CREATED)
 def start_attempt(
     payload: StartAssessmentIn, user: User = Depends(student_only), db: Session = Depends(get_db)
@@ -233,17 +248,58 @@ def start_attempt(
     ensure_catalogue(db)
     if payload.category not in ASSESSMENT_CATEGORIES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown assessment category")
+    # Retake limit: at most 3 attempts per category per rolling 24h
+    # (any status; abandoned starts still exposed questions).
+    since = datetime.now(UTC) - timedelta(hours=24)
+    recent = (
+        db.scalar(
+            select(func.count())
+            .select_from(AssessmentAttempt)
+            .where(
+                AssessmentAttempt.user_id == user.id,
+                AssessmentAttempt.category == payload.category,
+                AssessmentAttempt.created_at >= since,
+            )
+        )
+        or 0
+    )
+    if recent >= 3:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Assessment limit reached: at most 3 attempts per category per "
+            "24 hours. Revise and try again tomorrow.",
+        )
+    # Clamp to the pool that can actually be served (sandbox-disabled
+    # deployments exclude coding/SQL), so completion is always reachable.
+    pool = _available_pool(db, payload.category)
+    if not pool:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "No questions available in this category"
+        )
+    total = min(payload.total_questions, len(pool))
     attempt = AssessmentAttempt(
         user_id=user.id,
         category=payload.category,
-        total_questions=payload.total_questions,
+        total_questions=total,
         current_difficulty=3,
-        expires_at=datetime.now(UTC) + timedelta(minutes=payload.total_questions * 3),
+        expires_at=datetime.now(UTC) + timedelta(minutes=total * 3),
     )
     db.add(attempt)
     db.commit()
     db.refresh(attempt)
     return _attempt_out(db, attempt)
+
+
+def _question_out(question: AssessmentQuestion) -> dict:
+    return {
+        "id": str(question.id),
+        "category": question.category,
+        "skill": question.skill_name,
+        "question_type": question.question_type,
+        "difficulty": question.difficulty,
+        "prompt": question.prompt,
+        "options": question.options,
+    }
 
 
 @router.get("/assessments/attempts/{attempt_id}/next")
@@ -257,6 +313,21 @@ def next_question(attempt_id: uuid.UUID, user: User = Depends(student_only), db:
     }
     if len(answered_ids) >= attempt.total_questions:
         return {"attempt": _attempt_out(db, attempt), "question": None}
+    # An already-served but unanswered question stays the current question:
+    # answers are bound to served questions, so re-fetching must not rotate.
+    served_unanswered = [
+        row
+        for row in db.scalars(
+            select(AssessmentServedQuestion)
+            .where(AssessmentServedQuestion.attempt_id == attempt.id)
+            .order_by(AssessmentServedQuestion.created_at)
+        )
+        if row.question_id not in answered_ids
+    ]
+    if served_unanswered:
+        question = db.get(AssessmentQuestion, served_unanswered[0].question_id)
+        if question is not None:
+            return {"attempt": _attempt_out(db, attempt), "question": _question_out(question)}
     # Avoid re-testing mastered questions: skip questions answered correctly
     # in earlier attempts at the same or higher difficulty.
     mastered = set()
@@ -305,18 +376,9 @@ def next_question(attempt_id: uuid.UUID, user: User = Depends(student_only), db:
         == abs(pool[0].difficulty - attempt.current_difficulty)
     ]
     question = random.Random(str(attempt.id) + str(len(answered_ids))).choice(closest)
-    return {
-        "attempt": _attempt_out(db, attempt),
-        "question": {
-            "id": str(question.id),
-            "category": question.category,
-            "skill": question.skill_name,
-            "question_type": question.question_type,
-            "difficulty": question.difficulty,
-            "prompt": question.prompt,
-            "options": question.options,
-        },
-    }
+    db.add(AssessmentServedQuestion(attempt_id=attempt.id, question_id=question.id))
+    db.commit()
+    return {"attempt": _attempt_out(db, attempt), "question": _question_out(question)}
 
 
 def _evaluate(question: AssessmentQuestion, answer: str) -> tuple[bool, float, dict]:
@@ -337,10 +399,17 @@ def _evaluate(question: AssessmentQuestion, answer: str) -> tuple[bool, float, d
             1.0 if outcome["passed"] else 0.0,
             {"sandbox": outcome, "explanation": question.explanation},
         )
-    # concept / scenario: rubric keyword coverage, transparently reported
+    # Concept / scenario: same anti-gaming rubric as the interview coach
+    # (negated mentions and keyword stuffing earn no credit; concepts must
+    # be explained in a positive clause). See evaluate_answer_semantic.
+    import re as _re
+
+    from app.services.intelligence import evaluate_answer_semantic
+
     keywords = [k.strip() for k in question.correct_answer.lower().split(",") if k.strip()]
-    # correct_answer holds the lead concept; explanation holds the rest
+    # correct_answer holds the lead concept; explanation holds the rest.
     concepts = set(keywords)
+    haystack = f"{question.explanation} {question.prompt}".lower()
     for word in (
         "hash",
         "index",
@@ -362,27 +431,26 @@ def _evaluate(question: AssessmentQuestion, answer: str) -> tuple[bool, float, d
         "refresh",
         "jwt",
         "immutable",
-        "interface",
     ):
-        if word in question.explanation.lower() or word in question.prompt.lower():
+        if _re.search(rf"(?<![a-z0-9]){_re.escape(word)}(?![a-z0-9])", haystack):
             concepts.add(word)
-    lowered = answer.lower()
-    matched = sorted(c for c in concepts if c in lowered)
-    length_ok = len(answer.split()) >= 25
-    coverage = len(matched) / len(concepts) if concepts else 0.0
-    score = round(min(1.0, coverage * 0.8 + (0.2 if length_ok else 0.0)), 2)
+    result = evaluate_answer_semantic(sorted(concepts), answer)
+    score = round(result["overall"] / 10, 2)
     return (
         score >= 0.6,
         score,
         {
-            "matched_concepts": matched,
+            "matched_concepts": result["matched_concepts"],
+            "missing_concepts": result["missing_concepts"],
+            "negated_concepts": result["negated_concepts"],
+            "repetition_detected": result["repetition_detected"],
             "expected_concepts": sorted(concepts),
             "explanation": question.explanation,
             "note": "Concept answers are scored by transparent rubric coverage; "
-            "review the explanation for the full expected answer.",
+            "negated or repeated keywords earn no credit. Review the "
+            "explanation for the full expected answer.",
         },
     )
-
 
 @router.post("/assessments/attempts/{attempt_id}/answers")
 def submit_answer(
@@ -401,6 +469,17 @@ def submit_answer(
     question = db.get(AssessmentQuestion, payload.question_id)
     if not question or question.category != attempt.category:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found in this assessment")
+    served = db.scalar(
+        select(AssessmentServedQuestion).where(
+            AssessmentServedQuestion.attempt_id == attempt.id,
+            AssessmentServedQuestion.question_id == question.id,
+        )
+    )
+    if served is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "That question was not served in this attempt",
+        )
     existing = db.scalar(
         select(AssessmentAnswer).where(
             AssessmentAnswer.attempt_id == attempt.id, AssessmentAnswer.question_id == question.id
@@ -432,7 +511,11 @@ def submit_answer(
     db.commit()
     db.refresh(attempt)
     if not completed:
-        feedback = {k: v for k, v in feedback.items() if k not in ("explanation", "expected_concepts")}
+        feedback = {
+            k: v
+            for k, v in feedback.items()
+            if k not in ("explanation", "expected_concepts", "missing_concepts", "negated_concepts")
+        }
         feedback["note"] = "Explanations are shown after the attempt is complete."
     return {
         "correct": correct,
@@ -457,8 +540,11 @@ def _complete_attempt(db: Session, attempt: AssessmentAttempt, answers: list) ->
     by_skill: dict[str, list[float]] = {}
     for answer in answers:
         question = questions[answer.question_id]
-        # Difficulty-weighted: harder questions evidence higher proficiency.
-        by_skill.setdefault(question.skill_name, []).append(answer.score * (question.difficulty / 5) * 10)
+        # Difficulty ceiling 6-10 (5 + difficulty): a perfect score at the
+        # starting difficulty 3 evidences 8/10, so verified proficiency is
+        # never capped below the maximum role requirement (8) by formula.
+        ceiling = 5 + max(1, min(5, question.difficulty))
+        by_skill.setdefault(question.skill_name, []).append(answer.score * ceiling)
     topic_scores = {}
     for skill_name, values in by_skill.items():
         proficiency = round(sum(values) / len(values), 2)
@@ -494,7 +580,11 @@ def finish_attempt(attempt_id: uuid.UUID, user: User = Depends(student_only), db
     if attempt.status == "in_progress":
         answers = db.scalars(select(AssessmentAnswer).where(AssessmentAnswer.attempt_id == attempt.id)).all()
         minimum = -(-attempt.total_questions * 4 // 5)  # ceil(80%)
-        if len(answers) < minimum:
+        answered_ids = {a.question_id for a in answers}
+        pool_exhausted = not [
+            q for q in _available_pool(db, attempt.category) if q.id not in answered_ids
+        ]
+        if len(answers) < minimum and not (pool_exhausted and answers):
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 f"Answer at least {minimum} of {attempt.total_questions} questions "
