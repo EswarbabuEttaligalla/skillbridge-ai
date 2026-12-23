@@ -61,6 +61,17 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property
+    def smtp_configured(self) -> bool:
+        """Boolean-only SMTP readiness; never exposes credential values."""
+        return (
+            self.email_provider.strip().lower() == "smtp"
+            and bool(self.smtp_host.strip())
+            and bool(self.smtp_username.strip())
+            and bool(self.smtp_password.strip())
+            and bool(self.email_from.strip())
+        )
+
+    @property
     def dev_tokens_enabled(self) -> bool:
         return self.expose_dev_tokens and self.environment == "development"
 

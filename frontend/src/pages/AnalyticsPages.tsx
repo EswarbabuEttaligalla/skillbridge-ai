@@ -461,14 +461,26 @@ export function AdminPage() {
             <h2 className="font-semibold">System & email delivery</h2>
             {system.isLoading ? <p className="mt-2 text-slate-500">Loading…</p> : (
               <dl className="mt-3 space-y-2 text-sm">
-                {Object.entries(system.data ?? {})
-                  .filter(([k]) => k !== 'recent_email_failures')
-                  .map(([key, value]) => (
-                    <div key={key} className="flex justify-between gap-4">
-                      <dt className="capitalize text-slate-500">{key.replaceAll('_', ' ')}</dt>
-                      <dd className="font-medium">{String(value)}</dd>
-                    </div>
-                  ))}
+                {([
+                  ['Email provider', system.data?.email_provider ?? '—'],
+                  ['SMTP configured', system.data?.smtp_configured ? 'Yes' : 'No'],
+                  ['Emails sent (7 days)', system.data?.email_sent_7d ?? 0],
+                  ['Emails failed (7 days)', system.data?.email_failed_7d ?? 0],
+                  ['Console emails (7 days)', system.data?.email_console_7d ?? 0],
+                  ['Last successful delivery', system.data?.last_email_sent_at
+                    ? new Date(system.data.last_email_sent_at).toLocaleString() : 'None recorded'],
+                  ['Storage backend', system.data?.storage_backend ?? '—'],
+                  ['Rate-limit backend', system.data?.rate_limit_backend ?? '—'],
+                  ['Background worker (Celery)', system.data?.celery_enabled ? 'Enabled' : 'Disabled'],
+                  ['Sandbox mode', system.data?.sandbox_mode ?? '—'],
+                  ['Pending college requests', system.data?.pending_college_requests ?? 0],
+                  ['Open reports', system.data?.open_reports ?? 0],
+                ] as Array<[string, string | number]>).map(([label, value]) => (
+                  <div key={label} className="flex justify-between gap-4">
+                    <dt className="text-slate-500">{label}</dt>
+                    <dd className="font-medium">{String(value)}</dd>
+                  </div>
+                ))}
               </dl>
             )}
             {!!system.data?.recent_email_failures?.length && (

@@ -487,8 +487,13 @@ def admin_system(admin: User = Depends(require_roles(Role.platform_admin)), db: 
         .order_by(EmailDelivery.created_at.desc())
         .limit(20)
     ).all()
+    last_sent = db.scalar(
+        select(func.max(EmailDelivery.created_at)).where(EmailDelivery.status == "sent")
+    )
     return {
         "email_provider": settings.email_provider,
+        "smtp_configured": settings.smtp_configured,
+        "last_email_sent_at": last_sent.isoformat() if last_sent else None,
         "storage_backend": settings.storage_backend,
         "rate_limit_backend": settings.rate_limit_backend,
         "celery_enabled": settings.celery_enabled,

@@ -34,8 +34,19 @@ vi.mock('../api/platform', () => ({
     adminUsers: vi.fn(async () => ({ total: 0, items: [] })),
     adminReports: vi.fn(async () => ({ total: 0, items: [] })),
     adminEvents: vi.fn(async () => ({ total: 0, items: [] })),
-    adminSystem: vi.fn(async () => ({})),
-    adminConfig: vi.fn(async () => ({})),
+    adminSystem: vi.fn(async () => ({
+      email_provider: 'smtp', smtp_configured: true,
+      email_sent_7d: 2, email_failed_7d: 0, email_console_7d: 0,
+      last_email_sent_at: null, storage_backend: 's3',
+      rate_limit_backend: 'redis', celery_enabled: false,
+      sandbox_mode: 'disabled', pending_college_requests: 0, open_reports: 0,
+      recent_email_failures: [],
+    })),
+    adminConfig: vi.fn(async () => ({
+      environment: 'production', database: 'postgresql',
+      ai_engine: 'local-deterministic-nlp', external_ai_calls: false,
+      embedding_provider: 'local-tfidf', email_provider: 'smtp',
+    })),
     auditLogs: vi.fn(async () => ({ total: 0, items: [] })),
   },
 }));
@@ -58,5 +69,20 @@ describe('platform administration', () => {
       target: { value: 'Website does not match' },
     });
     expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled();
+  });
+
+  it('shows human-labelled email status without credentials', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter><AdminPage /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: /System & email/ }));
+    expect(await screen.findByText('SMTP configured')).toBeInTheDocument();
+    expect(screen.getByText('Email provider')).toBeInTheDocument();
+    expect(screen.getByText('Emails sent (7 days)')).toBeInTheDocument();
+    expect(screen.getByText('Last successful delivery')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/smtp_password|SMTP_PASSWORD/);
   });
 });
