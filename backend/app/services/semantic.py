@@ -104,6 +104,100 @@ _STOP = set(
 )
 
 
+# --- Mention-context classification (negation / aspiration / learning) ---
+# A skill or concept named only in a negated, aspirational or
+# learning-in-progress statement is NOT evidence of experience:
+# "No experience with Python", "Never used Docker",
+# "Interested in learning Kubernetes", "Currently learning SQL".
+_NEGATION_CUES = (
+    "no experience", "no knowledge", "zero experience", "never", "without",
+    "unfamiliar", "inexperienced", "lack of", "lacking", "don't know",
+    "do not know", "haven't", "have not used", "not familiar", "not used",
+    "no exposure", "yet to learn", "not yet",
+)
+_NEGATION_WORDS = {"no", "not", "never", "without", "lacking", "unfamiliar"}
+_ASPIRATIONAL_CUES = (
+    "interested in learning", "aspire", "aspiring", "want to learn",
+    "wish to learn", "plan to learn", "planning to learn", "hope to learn",
+    "hoping to learn", "looking to learn", "eager to learn",
+    "would like to learn", "goal is to learn", "aim to learn",
+    "interested in", "keen to learn",
+)
+_LEARNING_CUES = (
+    "currently learning", "currently studying", "learning", "studying",
+    "taking a course in", "course in", "in the process of learning",
+)
+_POSITIVE_RESET = re.compile(
+    r",\s*(?:but\s+)?(built|developed|implemented|designed|created|deployed|"
+    r"automated|shipped|delivered|led)\b"
+)
+
+
+def mention_context(text: str, start: int, end: int) -> str:
+    """Classify a mention at [start, end) in ``text``.
+
+    Returns "negated", "aspirational", "learning" or "positive" based on
+    the clause preceding the mention (and a short suffix such as
+    "Docker: none"). Conservative: only clear cues exclude a mention.
+    """
+    lowered = text.lower()
+    clause_start = max(lowered.rfind(c, 0, start) for c in ".\n;!?") + 1
+    prefix = lowered[clause_start:start]
+    for sep in (" but ", " however "):
+        if sep in prefix:
+            prefix = prefix.rsplit(sep, 1)[1]
+    suffix = lowered[end : end + 40]
+    if re.match(r"\s*[-:(]?\s*(none|no experience|not yet|nil)\b", suffix):
+        return "negated"
+    if re.match(r"\s*\(\s*(learning|in progress|beginner)\b", suffix):
+        return "learning"
+
+    def cue_present(cues) -> bool:
+        for cue in cues:
+            idx = prefix.rfind(cue)
+            if idx == -1:
+                continue
+            tail = prefix[idx + len(cue) :]
+            # "No Python, built React apps": a later positive clause resets.
+            if _POSITIVE_RESET.search(tail):
+                continue
+            if cue == "not" and tail.strip().startswith("only"):
+                continue
+            return True
+        return False
+
+    if cue_present(_NEGATION_CUES):
+        return "negated"
+    words = re.findall(r"[a-z']+", prefix)
+    if words and any(w in _NEGATION_WORDS for w in words[-8:]):
+        tail_words = words[-8:]
+        if not ("not" in tail_words and "only" in tail_words) and not _POSITIVE_RESET.search(prefix):
+            return "negated"
+    if cue_present(_ASPIRATIONAL_CUES):
+        return "aspirational"
+    # Learning-in-progress only when the cue directly precedes the mention
+    # (so "machine learning models with Python" stays positive for Python).
+    tail = " ".join(words[-4:])
+    if any(tail.endswith(cue) for cue in _LEARNING_CUES):
+        return "learning"
+    return "positive"
+
+
+def positive_evidence_text(text: str) -> str:
+    """Drop negated/aspirational/learning clauses from evidence text."""
+    kept = []
+    for clause in re.split(r"(?<=[.;!?])\s+|\n+", text):
+        lowered = clause.lower()
+        if any(cue in lowered for cue in _NEGATION_CUES + _ASPIRATIONAL_CUES) and not (
+            _POSITIVE_RESET.search(lowered)
+        ):
+            continue
+        if re.search(r"\bcurrently (learning|studying)\b", lowered):
+            continue
+        kept.append(clause)
+    return " ".join(kept).strip()
+
+
 def _tokens(text: str) -> list[str]:
     return [t for t in re.findall(r"[a-z0-9+#.]+", text.lower()) if t not in _STOP and len(t) > 1]
 
@@ -156,7 +250,7 @@ def evidence_units(parsed: dict) -> list[dict]:
     ):
         text = parsed.get(section) or ""
         for line in text.splitlines():
-            line = line.strip(" •-*–\t")
+            line = positive_evidence_text(line.strip(" •-*–\t"))
             if len(line.split()) >= 3:
                 units.append({"section": section, "text": line[:300]})
     for skill in parsed.get("skills", []):

@@ -8,7 +8,7 @@ import re
 
 from app.services.ai import openai_json
 from app.services.seed_data import ALIAS_TO_SKILL
-from app.services.semantic import SemanticMatcher, find_synonym_skills
+from app.services.semantic import SemanticMatcher, find_synonym_skills, mention_context
 
 SECTION_HEADERS = {
     "education": ["education", "academic background", "qualifications"],
@@ -91,16 +91,25 @@ def split_sections(text: str) -> dict[str, str]:
     return {name: "\n".join(lines).strip() for name, lines in sections.items() if "\n".join(lines).strip()}
 
 
-def find_skills(text: str) -> list[dict]:
-    """Alias-aware skill detection with source evidence snippets."""
+def find_skills(text: str, exclude_non_evidence: bool = True) -> list[dict]:
+    """Alias-aware skill detection with source evidence snippets.
+
+    With ``exclude_non_evidence`` (resume parsing), mentions that are only
+    negated ("No experience with Python"), aspirational ("Interested in
+    learning Kubernetes") or learning-in-progress ("Currently learning
+    SQL") are not counted as evidenced skills. Job-description and topic
+    tagging pass False: there a named skill is a requirement/topic, not a
+    claim of experience.
+    """
     lowered = text.lower()
     found: dict[str, dict] = {}
     for alias, canonical in sorted(ALIAS_TO_SKILL.items(), key=lambda kv: -len(kv[0])):
         if canonical in found:
             continue
         pattern = r"(?<![a-z0-9+#.])" + re.escape(alias) + r"(?![a-z0-9+#])"
-        match = re.search(pattern, lowered)
-        if match:
+        for match in re.finditer(pattern, lowered):
+            if exclude_non_evidence and mention_context(text, match.start(), match.end()) != "positive":
+                continue
             start = max(0, match.start() - 60)
             snippet = text[start : match.end() + 60].replace("\n", " ").strip()
             found[canonical] = {
@@ -110,7 +119,25 @@ def find_skills(text: str) -> list[dict]:
                 "evidence_snippet": snippet,
                 "evidence_type": "RESUME_MENTIONED",
             }
+            break
     return sorted(found.values(), key=lambda s: s["skill"])
+
+
+def find_non_evidenced_skills(text: str) -> list[dict]:
+    """Skills named only in negated/aspirational/learning statements."""
+    evidenced = {s["skill"] for s in find_skills(text)}
+    lowered = text.lower()
+    excluded: dict[str, dict] = {}
+    for alias, canonical in sorted(ALIAS_TO_SKILL.items(), key=lambda kv: -len(kv[0])):
+        if canonical in evidenced or canonical in excluded:
+            continue
+        pattern = r"(?<![a-z0-9+#.])" + re.escape(alias) + r"(?![a-z0-9+#])"
+        for match in re.finditer(pattern, lowered):
+            context = mention_context(text, match.start(), match.end())
+            if context != "positive":
+                excluded[canonical] = {"skill": canonical, "context": context}
+                break
+    return sorted(excluded.values(), key=lambda s: s["skill"])
 
 
 def parse_resume(text: str) -> dict:
@@ -133,6 +160,7 @@ def parse_resume(text: str) -> dict:
         "achievements": sections.get("achievements", "")[:1500],
         "summary": sections.get("summary", "")[:1000],
         "skills": find_skills(text),
+        "skills_not_evidenced": find_non_evidenced_skills(text),
         "parser": "local-deterministic",
     }
     ai = openai_json(
@@ -245,7 +273,7 @@ def analyse_resume(text: str, parsed: dict) -> dict:
 
 
 def parse_job_description(text: str, title_hint: str = "") -> dict:
-    skills = find_skills(text)
+    skills = find_skills(text, exclude_non_evidence=False)
     lowered = text.lower()
     preferred_markers = ("preferred", "nice to have", "bonus", "plus")
     required, preferred = [], []
