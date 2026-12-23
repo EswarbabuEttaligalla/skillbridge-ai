@@ -89,9 +89,7 @@ class SmtpEmailService:
         message["Subject"] = subject
         message.set_content(body)
         factory = self._smtp_factory or smtplib.SMTP
-        with factory(
-            settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds
-        ) as server:
+        with factory(settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds) as server:
             if settings.smtp_use_tls:
                 server.starttls()
             if settings.smtp_username:

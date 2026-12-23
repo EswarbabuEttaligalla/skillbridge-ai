@@ -136,7 +136,9 @@ def _token_response(response: Response, db: Session, user: User, dev_token: str 
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(auth_rate_limit)],
 )
-def register(payload: RegisterIn, response: Response, background: BackgroundTasks, db: Session = Depends(get_db)):
+def register(
+    payload: RegisterIn, response: Response, background: BackgroundTasks, db: Session = Depends(get_db)
+):
     """Public registration always creates a student (no self-service staff)."""
     user = svc.create_user(
         db, email=payload.email, password=payload.password, full_name=payload.full_name, role=Role.student
@@ -273,7 +275,9 @@ def change_password(
 @router.post(
     "/resend-verification", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(auth_rate_limit)]
 )
-def resend_verification(background: BackgroundTasks, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def resend_verification(
+    background: BackgroundTasks, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
     if user.is_email_verified:
         return {"detail": "Your email is already verified"}
     raw = svc.issue_auth_token(db, user, "verify_email", hours=48)
