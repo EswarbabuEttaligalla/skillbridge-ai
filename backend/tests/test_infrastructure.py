@@ -183,4 +183,4 @@ def test_ready_endpoint_reports_unconfigured_integrations(client):
     checks = response.json()["checks"]
     assert checks["database"] == "ok"
     assert checks["redis"] == "not-configured"
-    assert checks["openai"] == "not-configured"
+    assert checks["ai"] == "local-deterministic"

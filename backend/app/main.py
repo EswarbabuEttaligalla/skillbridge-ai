@@ -152,7 +152,7 @@ def ready():
     else:
         checks["redis"] = "not-configured"
     checks["email"] = settings.email_provider
-    checks["openai"] = "configured" if settings.openai_api_key else "not-configured"
+    checks["ai"] = "local-deterministic"  # strict zero-cost: no external AI
     degraded = any(v in ("unavailable", "s3-misconfigured") for v in checks.values())
     return JSONResponse(
         status_code=503 if degraded else 200,

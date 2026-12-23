@@ -34,12 +34,10 @@ class Settings(BaseSettings):
     # Phase 2+ platform settings
     storage_dir: str = "./private_storage"
     max_resume_mb: int = 5
-    openai_api_key: str = ""
-    openai_model: str = "gpt-4o-mini"
     redis_url: str = "redis://localhost:6379/0"
     celery_broker_url: str = ""  # defaults to redis_url
     celery_enabled: bool = False  # enable when a worker + Redis are running
-    embedding_provider: str = "local-tfidf"  # or sentence-transformers when installed
+    embedding_provider: str = "local-tfidf"  # local deterministic retrieval only
     # Infrastructure integrations (all optional; safe local defaults)
     smtp_host: str = ""
     smtp_port: int = 587

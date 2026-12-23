@@ -519,14 +519,13 @@ def admin_system(admin: User = Depends(require_roles(Role.platform_admin)), db: 
 @router.get("/admin/configuration")
 def configuration(admin: User = Depends(require_roles(Role.platform_admin))):
     from app.core.config import get_settings
-    from app.services.ai import openai_configured
 
     settings = get_settings()
     return {
         "environment": settings.environment,
         "database": "postgresql" if settings.database_url.startswith("postgresql") else "sqlite (dev)",
-        "openai_configured": openai_configured(),
-        "openai_model": settings.openai_model if openai_configured() else None,
+        "ai_engine": "local-deterministic-nlp",
+        "external_ai_calls": False,
         "embedding_provider": settings.embedding_provider,
         "email_provider": settings.email_provider,
         "max_resume_mb": settings.max_resume_mb,
