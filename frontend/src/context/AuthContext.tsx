@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { api, setAccessToken } from '../api/client';
 import type { TokenResponse, User } from '../types';
 
@@ -13,6 +14,7 @@ interface AuthState {
 const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -28,25 +30,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const body = await api<TokenResponse>('/auth/login', {
       method: 'POST', body: JSON.stringify({ email, password }),
     }, false);
+    // Never let a previous account's cached queries (profile, resumes,
+    // messages...) leak into this session: staleTime would otherwise
+    // serve them for 30s (stale Profile name observed in production).
+    queryClient.clear();
     setAccessToken(body.access_token);
     setUser(body.user);
     return body.user;
-  }, []);
+  }, [queryClient]);
 
   const register = useCallback(async (input: { email: string; password: string; full_name: string; institution_code?: string; institution_id?: string }) => {
     const body = await api<TokenResponse>('/auth/register', {
       method: 'POST', body: JSON.stringify(input),
     }, false);
+    queryClient.clear();
     setAccessToken(body.access_token);
     setUser(body.user);
     return body;
-  }, []);
+  }, [queryClient]);
 
   const logout = useCallback(async () => {
     try { await api('/auth/logout', { method: 'POST', body: '{}' }, false); } catch { /* already signed out */ }
     setAccessToken(null);
     setUser(null);
-  }, []);
+    queryClient.clear();
+  }, [queryClient]);
 
   return (
     <AuthContext.Provider value={{ user, loading, login, register, logout }}>
