@@ -14,7 +14,7 @@ Render Free has no shell, so use the manual workflow
    - `SEED_ADMIN_EMAIL` — the email you will sign in with
    - `SEED_ADMIN_PASSWORD` — a strong password (12+ characters) that only
      you know; store it in your password manager
-   - `SEED_ADMIN_NAME` — your display name (optional)
+   - `SEED_ADMIN_NAME` — your display name (optional; empty/unset falls back to "Platform Admin")
    - `NEON_DIRECT_DATABASE_URL` — already present from the Neon migration
 2. Actions → **Bootstrap Platform Admin (one-time)** → Run workflow.
    Leave *allow_additional* **unchecked** for the first admin.

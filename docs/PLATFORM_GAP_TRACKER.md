@@ -62,3 +62,11 @@ Status key: FIXED (implemented+tested) · OPEN (with reason) · MANUAL (Eswar ac
 | OA-2 | MEDIUM | Residual config-gated OpenAI path in resume/RAG (paid API if key set) | FIXED 64d4980 — services/ai.py deleted, config removed (stray env ignored), /ready ai=local-deterministic |
 | OA-3 | MEDIUM | College-decision email synchronous in admin request | FIXED ab72cd9 — BackgroundTask, delivery-logged |
 | OA-4 | LOW | React Query cache shared across accounts (stale Profile name); shared-key audit | FIXED 94192b1 — exact shared keys all same queryFn/shape; cache cleared on login/register/logout |
+
+## Admin status/profile fixes (23 Dec 2026, base b67f490, not deployed)
+
+| ID | Severity | Gap | Status |
+|---|---|---|---|
+| AS-1 | MEDIUM | Admin email panel raw keys, no accurate SMTP indicator (production /ready email=smtp but panel read as not configured) | FIXED 9a6ae4f — boolean-only smtp_configured (provider+host+username+password+from), last_email_sent_at, human-labelled panel, no credential leakage tests |
+| AS-2 | LOW | Stale AI provider/model status seen in production; no explicit engine card | FIXED 9a19f10 — AI engine card from /admin/configuration (local-deterministic-nlp, external calls No); no OpenAI/provider/latency wording (taxonomy seed content only) |
+| AS-3 | LOW | Empty SEED_ADMIN_NAME secret created admin with full_name="" ("Welcome,."); institution-only wording for platform admin | FIXED 1042b67 — seed empty/whitespace fallback, frontend displayName role fallback, role-aware greeting/platform-wide wording; existing production admin name NOT changed |

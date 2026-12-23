@@ -554,3 +554,20 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
   check/format clean (73 files), frontend TypeScript clean, 15 Vitest
   passed, production build passed. Not deployed; audit test accounts
   in production untouched.
+
+## Admin status/profile fixes (23 Dec 2026, base b67f490)
+- Email 9a6ae4f: boolean-only smtp_configured in /admin/system
+  (EMAIL_PROVIDER=smtp + SMTP_HOST/USERNAME/PASSWORD + EMAIL_FROM),
+  last_email_sent_at, human-labelled System & email panel; credential
+  leakage tests. Production /ready already reported email=smtp.
+- AI status 9a19f10: explicit AI engine card from /admin/configuration
+  (local-deterministic-nlp, external AI calls No); no stale
+  provider/model/latency wording in admin UI.
+- Admin profile 1042b67: seed empty/whitespace SEED_ADMIN_NAME falls
+  back to "Platform Admin"; frontend displayName role fallback in
+  greeting/header/sidebar/admin subtitle; platform-admin greeting is
+  platform-wide, staff institution-scoped. Existing production admin
+  name not modified.
+- Verification: backend 122 passed (937.84s), frontend 19 Vitest
+  passed, TypeScript clean, production build passed. Not deployed;
+  Render/Vercel settings, secrets and production data unchanged.

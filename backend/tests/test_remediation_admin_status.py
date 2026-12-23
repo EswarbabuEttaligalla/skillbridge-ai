@@ -37,9 +37,7 @@ def test_admin_system_smtp_configured_no_leakage(client, admin_headers, monkeypa
     assert "smtp.example.com" not in res.text
     assert "mailer@example.com" not in res.text
 
-    monkeypatch.setattr(
-        config_module, "get_settings", lambda: _settings(smtp_password="")
-    )
+    monkeypatch.setattr(config_module, "get_settings", lambda: _settings(smtp_password=""))
     body = client.get("/api/v1/admin/system", headers=admin_headers).json()
     assert body["smtp_configured"] is False
 
