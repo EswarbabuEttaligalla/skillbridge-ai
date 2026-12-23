@@ -53,3 +53,12 @@ Status key: FIXED (implemented+tested) · OPEN (with reason) · MANUAL (Eswar ac
 | AI-M4 | MEDIUM | Negated/aspirational resume false positives (100%) | FIXED 40936ce — 25% on mixed case, provenance preserved |
 | AI-M5 | MEDIUM | Duplicate-detection paraphrase false negatives (0.312 < 0.45) | OPEN — threshold trade-off documented |
 | AI-L1 | LOW | interview_average is latest score; unverified college label in teammates; unordered 500-candidate bound; unbounded loads | OPEN — documented limitations |
+
+## Option A remediation (23 Dec 2026, base 8c154dc, not deployed)
+
+| ID | Severity | Gap | Status |
+|---|---|---|---|
+| OA-1 | HIGH | Account self-deletion 409 after normal activity (refresh-token rotation self-FK, no ondelete) | FIXED b1fce03 — explicit dependency closure, anonymise nullable refs, resume-file + email-log PII removal, migration e1a2b001; audit test accounts NOT deleted (needs deployment + Eswar go-ahead) |
+| OA-2 | MEDIUM | Residual config-gated OpenAI path in resume/RAG (paid API if key set) | FIXED 64d4980 — services/ai.py deleted, config removed (stray env ignored), /ready ai=local-deterministic |
+| OA-3 | MEDIUM | College-decision email synchronous in admin request | FIXED ab72cd9 — BackgroundTask, delivery-logged |
+| OA-4 | LOW | React Query cache shared across accounts (stale Profile name); shared-key audit | FIXED 94192b1 — exact shared keys all same queryFn/shape; cache cleared on login/register/logout |

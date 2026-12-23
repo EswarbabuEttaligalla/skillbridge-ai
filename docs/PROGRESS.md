@@ -537,3 +537,20 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
 - Verification: backend 108 passed (826.19s), Ruff check/format clean
   (70 files), frontend TypeScript clean, 14 Vitest passed, production
   build passed. Not deployed; awaiting Eswar's deployment authorisation.
+
+## Option A remediation (23 Dec 2026, base 8c154dc)
+- Account deletion b1fce03: refresh_tokens.replaced_by_id self-FK had no
+  ondelete rule, so deleting a user with rotated tokens 409'd.
+  Explicit dependency closure deletes own data, anonymises nullable
+  references (audit actor etc.), removes resume files + email-delivery
+  PII; migration e1a2b001 sets FK ON DELETE SET NULL.
+- Zero-cost 64d4980: residual OpenAI path removed entirely
+  (services/ai.py deleted; resume/RAG local-only; config keys removed,
+  stray env vars ignored; /ready reports ai=local-deterministic).
+- College email ab72cd9: decision email backgrounded like auth email.
+- Cache 94192b1: React Query cache cleared on login/register/logout
+  (cross-account stale profile); shared exact keys audited same-shape.
+- Verification: backend 118 passed (877.26s, 108 + 10 new), Ruff
+  check/format clean (73 files), frontend TypeScript clean, 15 Vitest
+  passed, production build passed. Not deployed; audit test accounts
+  in production untouched.
