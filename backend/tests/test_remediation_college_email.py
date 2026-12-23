@@ -41,9 +41,7 @@ def _make_request(client, email, name):
 
 def test_decision_email_queued_as_background_task():
     background = BackgroundTasks()
-    eco_mod._queue_decision_email(
-        background, to="s@example.com", subject="s", body="b"
-    )
+    eco_mod._queue_decision_email(background, to="s@example.com", subject="s", body="b")
     assert len(background.tasks) == 1
     assert background.tasks[0].func is eco_mod._deliver_decision_email
 
@@ -58,15 +56,11 @@ def test_decision_succeeds_when_smtp_fails(client, admin_headers, monkeypatch):
     )
     assert res.status_code == 200, res.text
     assert res.json()["status"] == "rejected"
-    notes = client.get(
-        "/api/v1/notifications", headers=auth_headers(student)
-    ).json()["items"]
+    notes = client.get("/api/v1/notifications", headers=auth_headers(student)).json()["items"]
     assert any(n["kind"] == "college_request_rejected" for n in notes)
 
 
-def test_decision_with_slow_smtp_still_completes_and_delivers_once(
-    client, admin_headers, monkeypatch
-):
+def test_decision_with_slow_smtp_still_completes_and_delivers_once(client, admin_headers, monkeypatch):
     _, rid = _make_request(client, "decide-slow@example.com", "Slow Mail College")
     slow = SlowEmail()
     monkeypatch.setattr(eco_mod, "get_email_service", lambda: slow)

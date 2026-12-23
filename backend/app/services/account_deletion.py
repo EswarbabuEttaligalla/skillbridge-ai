@@ -65,9 +65,7 @@ def _dependency_closure(db: Session, user_id: uuid.UUID):
                 if ref_table not in delete_ids or not delete_ids[ref_table]:
                     continue
                 column = fk.parent
-                rows = db.execute(
-                    select(table.c.id, column).where(column.in_(delete_ids[ref_table]))
-                ).all()
+                rows = db.execute(select(table.c.id, column).where(column.in_(delete_ids[ref_table]))).all()
                 if not rows:
                     continue
                 if column.nullable:
@@ -91,9 +89,7 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
 
     user_id = user.id
     email = user.email
-    storage_keys = list(
-        db.scalars(select(Resume.storage_key).where(Resume.user_id == user_id))
-    )
+    storage_keys = list(db.scalars(select(Resume.storage_key).where(Resume.user_id == user_id)))
 
     tables, delete_ids, nullify = _dependency_closure(db, user_id)
 

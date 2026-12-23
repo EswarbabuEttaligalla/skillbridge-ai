@@ -52,12 +52,8 @@ def test_delete_account_after_rich_activity(client):
     db.add_all([resume, interview, conversation, community])
     db.flush()
     db.add(Message(conversation_id=conversation.id, role="user", content="hello"))
-    post = CommunityPost(
-        community_id=community.id, author_id=user_id, title="Mine", body="post"
-    )
-    other_post = CommunityPost(
-        community_id=community.id, author_id=other_id, title="Theirs", body="post"
-    )
+    post = CommunityPost(community_id=community.id, author_id=user_id, title="Mine", body="post")
+    other_post = CommunityPost(community_id=community.id, author_id=other_id, title="Theirs", body="post")
     db.add_all([post, other_post])
     db.flush()
     # Other user's comment on my post (goes with the post) and on their
@@ -66,22 +62,20 @@ def test_delete_account_after_rich_activity(client):
     db.add(PostComment(post_id=other_post.id, author_id=other_id, body="on theirs"))
     db.add(
         EmailDelivery(
-            recipient="delete-me@example.com", kind="verify_email",
-            provider="console", status="console",
+            recipient="delete-me@example.com",
+            kind="verify_email",
+            provider="console",
+            status="console",
         )
     )
     db.add(AuditLog(actor_id=user_id, action="test.action", target="x", metadata_json={}))
     db.commit()
     db.close()
 
-    wrong = client.request(
-        "DELETE", "/api/v1/users/me", headers=headers, json={"password": "WrongPass123!"}
-    )
+    wrong = client.request("DELETE", "/api/v1/users/me", headers=headers, json={"password": "WrongPass123!"})
     assert wrong.status_code == 400
 
-    res = client.request(
-        "DELETE", "/api/v1/users/me", headers=headers, json={"password": PASSWORD}
-    )
+    res = client.request("DELETE", "/api/v1/users/me", headers=headers, json={"password": PASSWORD})
     assert res.status_code == 204, res.text
 
     db = SessionLocal()
@@ -104,9 +98,7 @@ def test_delete_account_after_rich_activity(client):
     db.close()
 
     # Login after deletion fails; old access token no longer works.
-    login = client.post(
-        "/api/v1/auth/login", json={"email": "delete-me@example.com", "password": PASSWORD}
-    )
+    login = client.post("/api/v1/auth/login", json={"email": "delete-me@example.com", "password": PASSWORD})
     assert login.status_code == 401
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
 
