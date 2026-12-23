@@ -39,3 +39,17 @@ Status key: FIXED (implemented+tested) · OPEN (with reason) · MANUAL (Eswar ac
 | H6 | MEDIUM | CSV formula injection in staff export | FIXED — cell escaping |
 | M1 | MEDIUM | Private study-group invite dead end; private content visibility; block enforcement gaps; DM history cap | FIXED — accept-invite endpoint, members-only detail, block removes follows/hides conversations/blocks comment+upvote+bookmark, DM limit/offset pagination with has_more, comment moderation endpoint, auth-token invalidation on reissue, interview answer locking |
 | M2 | MEDIUM | Assessment/interview resume UI; silent frontend error states | PARTIAL — Resume buttons for in-progress assessments/interviews; unblock/invite/accept-invite clients wired; systematic error-state pass across all ecosystem pages remains |
+
+## Zero-cost AI audit remediation (23 Dec 2026, Option B)
+
+| ID | Severity | Gap | Status |
+|---|---|---|---|
+| AI-H1 | HIGH | Interview scoring gameable (stuffed 9.7 > strong 9.2, negated 8.9) | FIXED b5935ab — stuffed 0.7, negated 2.2, strong 9.6; adversarial tests |
+| AI-H2 | HIGH | Phase 6 ignored blocks/skills-visibility/is_active | FIXED 14ad162 — adversarial privacy tests |
+| AI-H3 | HIGH | Live frontend/backend mismatch (Vercel Phase 2-6 panels, Render 404) | OPEN — resolves only when Eswar authorises Render deployment |
+| AI-M1 | MEDIUM | Mentor ask could invoke paid OpenAI under local label | FIXED e24d8e9 — local citations only |
+| AI-M2 | MEDIUM | Disconnected UI (mentor Q&A, suggest-tags, answerers/projects, team recs) | FIXED 89f4805 — wired + component tests |
+| AI-M3 | MEDIUM | No AI rate limiting; uncapped mentor history | FIXED 9055282 — per-user limiter + caps |
+| AI-M4 | MEDIUM | Negated/aspirational resume false positives (100%) | FIXED 40936ce — 25% on mixed case, provenance preserved |
+| AI-M5 | MEDIUM | Duplicate-detection paraphrase false negatives (0.312 < 0.45) | OPEN — threshold trade-off documented |
+| AI-L1 | LOW | interview_average is latest score; unverified college label in teammates; unordered 500-candidate bound; unbounded loads | OPEN — documented limitations |

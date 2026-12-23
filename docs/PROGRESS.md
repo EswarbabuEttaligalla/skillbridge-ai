@@ -505,3 +505,15 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
 - Final regression 22 Dec 2026: backend 86 passed (1003.96s), Ruff
   check/format clean (63 files), frontend typecheck clean, 6 tests
   passed, production build passed. Head b7df115 + this record.
+
+## Option B HIGH+MEDIUM remediation (23 Dec 2026, base e21c4cc)
+- Negated resume 40936ce, interview anti-gaming b5935ab, community
+  privacy 14ad162, zero-cost mentor e24d8e9, AI rate limiting 9055282,
+  frontend integration 89f4805, Ruff format. No migrations, no
+  mandatory env vars, no paid APIs/heavy models. Not deployed.
+- Verification: complete backend suite 99 passed (1153.66s, 86 previous
+  + 13 remediation tests), Ruff check/format clean, frontend
+  TypeScript clean, 8 frontend tests passed, production build passed.
+- Remaining: live frontend/backend mismatch until Render deployment
+  (Eswar's authorisation); duplicate paraphrase false negatives;
+  documented LOW limitations in PLATFORM_GAP_TRACKER.md.

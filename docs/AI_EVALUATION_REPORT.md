@@ -18,3 +18,26 @@ Realistic positive/negative cases (automated, not mock-only):
   cross-account isolation asserted.
 
 Full regression results recorded in PROGRESS.md after final run.
+
+## Option B remediation evaluation (23 Dec 2026)
+
+- Interview anti-gaming (concepts caching/database/scalability/
+  authentication): genuine strong answer 9.6/10; keyword-stuffed
+  (concepts+structure words ×30) 0.7/10 with repetition flagged and no
+  concepts credited; negated answer 2.2/10, all four concepts recorded
+  as negated, none credited; weak answer 1.1/10. Audit before-fix
+  scores on comparable cases: strong 9.2, stuffed 9.7, negated 8.9,
+  weak 0.9.
+- Resume negation: "No experience with Python. Never used Docker or
+  SQL. Currently learning React. Interested in learning Kubernetes.
+  Built web apps with JavaScript and HTML." evidences only JavaScript
+  and HTML; exact and semantic required coverage vs Python/Docker/SQL/
+  JavaScript JD = 25% (was 100% for a fully negated resume).
+- Community privacy adversarial tests: blocked author hidden from
+  unanswered + duplicates in both block directions; answerers exclude
+  skills-hidden, blocked and inactive students; team recommendations
+  owner-only (404 for others).
+- Rate limiting: limit 3/min in test — 4th mentor request 429, another
+  student unaffected; oversized mentor history item 422.
+- Frontend: mentor Q&A and community answerers/projects covered by
+  component tests calling the real API clients (8 frontend tests).
