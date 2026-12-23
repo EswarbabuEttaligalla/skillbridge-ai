@@ -6,7 +6,7 @@ set -euo pipefail
 FILE="${1:?backup file required}"
 if [[ "$FILE" == *.sql.gz ]]; then
   : "${DATABASE_URL:?DATABASE_URL required for PostgreSQL restore}"
-  echo "Restoring into $DATABASE_URL — this overwrites existing data."
+  echo "Restoring into the configured PostgreSQL database — this overwrites existing data."
   read -r -p "Type RESTORE to continue: " CONFIRM
   [[ "$CONFIRM" == "RESTORE" ]] || { echo "Aborted"; exit 1; }
   gunzip -c "$FILE" | psql "$DATABASE_URL"

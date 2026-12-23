@@ -34,11 +34,11 @@ services:
     build: ./backend
     restart: unless-stopped
     environment:
-      ENVIRONMENT: production
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       DATABASE_URL: postgresql+psycopg://skillbridge:${POSTGRES_PASSWORD}@db:5432/skillbridge
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
-      COOKIE_SECURE: "true"
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       EXPOSE_DEV_TOKENS: "false"
       CELERY_ENABLED: "true"
       RATE_LIMIT_BACKEND: redis
@@ -50,8 +50,8 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       EMAIL_FROM: ${EMAIL_FROM:-no-reply@skillbridge.example.com}
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+      SANDBOX_MODE: ${SANDBOX_MODE:-disabled}
       CLAMAV_HOST: ${CLAMAV_HOST:-}
     volumes:
       - resume_storage:/app/private_storage
@@ -74,15 +74,16 @@ services:
     restart: unless-stopped
     command: celery -A app.tasks.celery_app worker --loglevel=info
     environment:
-      ENVIRONMENT: production
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       DATABASE_URL: postgresql+psycopg://skillbridge:${POSTGRES_PASSWORD}@db:5432/skillbridge
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
-      COOKIE_SECURE: "true"
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       EXPOSE_DEV_TOKENS: "false"
       CELERY_ENABLED: "true"
       REDIS_URL: redis://redis:6379/0
       STORAGE_DIR: /app/private_storage
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+      SANDBOX_MODE: ${SANDBOX_MODE:-disabled}
     volumes:
       - resume_storage:/app/private_storage
     depends_on:
