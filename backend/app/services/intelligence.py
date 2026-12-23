@@ -358,12 +358,19 @@ def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
         c = concept.lower()
         return [c, *_CONCEPT_SYNONYMS.get(c, [])]
 
+    def term_pattern(term: str) -> str:
+        # Word-boundary matching: "state" inside "statement" or "api"
+        # inside "rapid" is not a mention. A simple plural is allowed
+        # ("indexes", "tables", "apis").
+        plural = "(?:e?s)?" if term and term[-1].isalpha() else ""
+        return rf"(?<![a-z0-9]){re.escape(term)}{plural}(?![a-z0-9])"
+
     matched, missing, negated, via = [], [], [], {}
     for concept in concepts:
         credited = None
         saw_negated = False
         for term in concept_terms(concept):
-            for m in re.finditer(re.escape(term), lowered):
+            for m in re.finditer(term_pattern(term), lowered):
                 context = mention_context(answer, m.start(), m.end())
                 if context == "negated":
                     saw_negated = True
@@ -413,9 +420,9 @@ def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
             "therefore",
             "so that",
             "when",
-            "if ",
+            "if",
         )
-        if w in lowered
+        if re.search(term_pattern(w), lowered)
     )
     explanation = min(
         10.0,
