@@ -4,8 +4,8 @@ export interface Resume {
   id: string; filename: string; status: string; is_active: boolean;
   error: string | null; quality_score: number | null; skills_mentioned: string[];
   created_at: string | null;
-  extraction?: Record<string, unknown>;
-  analysis?: {
+  extraction?: Record<string, unknown> | null;
+  analysis?: null | {
     quality_score: number; score_meaning: string;
     checks: Array<{ check: string; passed: boolean; detail: string; suggestion: string }>;
     strengths: string[]; improvements: string[]; vague_statements: string[];

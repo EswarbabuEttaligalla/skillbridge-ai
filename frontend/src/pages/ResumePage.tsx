@@ -11,7 +11,7 @@ export default function ResumePage() {
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [compareJdId, setCompareJdId] = useState('');
 
-  const { data: resumes, isLoading } = useQuery({ queryKey: ['resumes'], queryFn: platform.resumes });
+  const { data: resumes, isLoading, isError: resumesError } = useQuery({ queryKey: ['resumes'], queryFn: platform.resumes });
   const { data: jds } = useQuery({ queryKey: ['job-descriptions'], queryFn: platform.jobDescriptions });
   const active = resumes?.find((r) => r.id === selectedId) ?? resumes?.find((r) => r.is_active) ?? resumes?.[0];
   const { data: detail } = useQuery({
@@ -55,6 +55,7 @@ export default function ResumePage() {
       </section>
 
       {isLoading && <p className="text-slate-500">Loading resumes…</p>}
+      {resumesError && <Notice tone="error">Could not load your resumes. Please refresh or try again shortly.</Notice>}
       {resumes && resumes.length === 0 && (
         <EmptyState title="No resumes yet">Upload your first resume to see extraction, quality checks and skill evidence.</EmptyState>
       )}
@@ -91,7 +92,16 @@ export default function ResumePage() {
         </section>
       )}
 
-      {detail?.analysis && (
+      {detail && !(detail.analysis && Array.isArray(detail.analysis.checks)) && (
+        <section className="card" role="status">
+          <h2 className="font-semibold">Resume status: {detail.status}</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            {detail.error ?? 'Analysis is not available for this resume yet. Try Reprocess, or upload a text-based PDF/DOCX.'}
+          </p>
+        </section>
+      )}
+
+      {detail?.analysis && Array.isArray(detail.analysis.checks) && (
         <section className="grid gap-5 lg:grid-cols-2">
           <div className="card">
             <h2 className="font-semibold">Quality analysis — {detail.analysis.quality_score}% of checks passed</h2>
@@ -106,11 +116,11 @@ export default function ResumePage() {
                 </li>
               ))}
             </ul>
-            {detail.analysis.vague_statements.length > 0 && (
+            {(detail.analysis.vague_statements ?? []).length > 0 && (
               <div className="mt-4">
                 <h3 className="font-medium">Vague statements to strengthen</h3>
                 <ul className="mt-1 list-disc pl-5 text-sm text-slate-600">
-                  {detail.analysis.vague_statements.map((v) => <li key={v}>{v}</li>)}
+                  {(detail.analysis.vague_statements ?? []).map((v) => <li key={v}>{v}</li>)}
                 </ul>
               </div>
             )}
@@ -118,10 +128,10 @@ export default function ResumePage() {
           <div className="card">
             <h2 className="font-semibold">Skills mentioned (evidence, not verified)</h2>
             <div className="mt-3 flex flex-wrap gap-2">
-              {detail.skills_mentioned.map((skill) => (
+              {(detail.skills_mentioned ?? []).map((skill) => (
                 <span key={skill} className="rounded-full bg-indigo-50 px-3 py-1 text-sm font-medium text-indigo-700">{skill}</span>
               ))}
-              {detail.skills_mentioned.length === 0 && <p className="text-sm text-slate-500">No recognised skills found.</p>}
+              {(detail.skills_mentioned ?? []).length === 0 && <p className="text-sm text-slate-500">No recognised skills found.</p>}
             </div>
             <p className="mt-3 text-sm text-slate-500">{detail.analysis.note}</p>
             <h3 className="mt-5 font-medium">Extracted sections</h3>
@@ -191,8 +201,8 @@ export default function ResumePage() {
                   <div key={jd.id} className="flex items-start justify-between gap-3 border-t border-slate-100 pt-3 text-sm">
                     <div>
                       <p className="font-medium">{jd.title}</p>
-                      <p className="text-slate-500">Required: {jd.parsed.required_skills.join(', ') || '—'}</p>
-                      <p className="text-slate-500">Preferred: {jd.parsed.preferred_skills.join(', ') || '—'}</p>
+                      <p className="text-slate-500">Required: {(jd.parsed?.required_skills ?? []).join(', ') || '—'}</p>
+                      <p className="text-slate-500">Preferred: {(jd.parsed?.preferred_skills ?? []).join(', ') || '—'}</p>
                     </div>
                     <button className="btn-secondary !py-1.5 !text-red-600"
                       onClick={async () => { await platform.deleteJobDescription(jd.id); invalidate(); }}>Delete</button>
@@ -204,8 +214,8 @@ export default function ResumePage() {
             <div className="mt-5 border-t border-slate-100 pt-4">
               <p className="text-2xl font-bold">{comparison.report.required_skill_coverage_percent}%</p>
               <p className="text-sm text-slate-500">Required-skill coverage evidenced in your resume. {comparison.report.note}</p>
-              <p className="mt-3 text-sm"><strong>Matched:</strong> {comparison.report.matched_required_skills.join(', ') || 'None'}</p>
-              <p className="mt-1 text-sm"><strong>Missing:</strong> {comparison.report.missing_required_skills.join(', ') || 'None'}</p>
+              <p className="mt-3 text-sm"><strong>Matched:</strong> {(comparison.report.matched_required_skills ?? []).join(', ') || 'None'}</p>
+              <p className="mt-1 text-sm"><strong>Missing:</strong> {(comparison.report.missing_required_skills ?? []).join(', ') || 'None'}</p>
               {comparison.report.semantic_required_coverage_percent !== undefined && (
                 <div className="mt-4">
                   <p className="text-sm"><strong>Semantic coverage:</strong>{' '}
@@ -224,7 +234,7 @@ export default function ResumePage() {
                 </div>
               )}
               <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-600">
-                {comparison.report.suggestions.map((s) => <li key={s}>{s}</li>)}
+                {(comparison.report.suggestions ?? []).map((s) => <li key={s}>{s}</li>)}
               </ul>
             </div>
           )}

@@ -51,8 +51,11 @@ def resume_out(resume: Resume, include_detail: bool = False) -> dict:
         "skills_mentioned": (resume.analysis or {}).get("skills_mentioned", []),
     }
     if include_detail:
-        data["extraction"] = resume.extraction
-        data["analysis"] = resume.analysis
+        data["extraction"] = resume.extraction or {}
+        # Unprocessed resumes (needs_ocr/failed/queued) store an empty dict;
+        # expose null so clients never render a partial analysis object.
+        analysis = resume.analysis or {}
+        data["analysis"] = analysis if isinstance(analysis.get("checks"), list) else None
         data["extracted_text_preview"] = (resume.extracted_text or "")[:4000]
     return data
 
