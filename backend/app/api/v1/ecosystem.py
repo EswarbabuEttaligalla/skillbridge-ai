@@ -9,7 +9,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
@@ -35,9 +35,26 @@ from app.models.entities import (
 )
 from app.models.platform import EvidenceType, Project, Skill, StudentProject, StudentSkill
 from app.services import core as svc
+from app.services.email import get_email_service
 
 router = APIRouter(tags=["ecosystem"])
 student_only = require_roles(Role.student)
+
+
+def _deliver_decision_email(*, to: str, subject: str, body: str) -> None:
+    """Background college-decision email. Runs after the response so a
+    slow/failing SMTP server can never block or fail the admin decision;
+    failure is recorded in email_deliveries by the email service."""
+    try:
+        get_email_service().send_notification_email(
+            to=to, subject=subject, body=body, kind="college_request_decision"
+        )
+    except Exception:
+        pass  # recorded in email_deliveries for admin monitoring
+
+
+def _queue_decision_email(background: BackgroundTasks, *, to: str, subject: str, body: str) -> None:
+    background.add_task(_deliver_decision_email, to=to, subject=subject, body=body)
 
 
 CRITICAL_KINDS = {
@@ -494,6 +511,7 @@ class CollegeRequestDecisionIn(BaseModel):
 def decide_college_request(
     request_id: uuid.UUID,
     payload: CollegeRequestDecisionIn,
+    background: BackgroundTasks,
     admin: User = Depends(require_roles(Role.platform_admin)),
     db: Session = Depends(get_db),
 ):
@@ -567,25 +585,22 @@ def decide_college_request(
         reason=(r.decision_reason or "")[:200],
     )
     db.commit()
-    # Email is a secondary channel: failure never removes the in-app notice.
+    # Email is a secondary channel sent in the background: slow/failing
+    # SMTP can neither block the admin response nor remove the in-app
+    # notice (same fix class as the auth email hangs).
     if requester:
-        try:
-            from app.services.email import get_email_service
-
-            outcome = "approved" if payload.approve else "not approved"
-            detail = (
-                f"{r.name} is now in the SkillBridge AI college directory."
-                if payload.approve
-                else f"Reason: {r.decision_reason}"
-            )
-            get_email_service().send_notification_email(
-                to=requester.email,
-                subject=f"College request {outcome}: {r.name}",
-                body=f"Your college request for {r.name} was {outcome}.\n\n{detail}",
-                kind="college_request_decision",
-            )
-        except Exception:
-            pass  # recorded in email_deliveries for admin monitoring
+        outcome = "approved" if payload.approve else "not approved"
+        detail = (
+            f"{r.name} is now in the SkillBridge AI college directory."
+            if payload.approve
+            else f"Reason: {r.decision_reason}"
+        )
+        _queue_decision_email(
+            background,
+            to=requester.email,
+            subject=f"College request {outcome}: {r.name}",
+            body=f"Your college request for {r.name} was {outcome}.\n\n{detail}",
+        )
     db.refresh(r)
     return _request_out(r, db)
 
