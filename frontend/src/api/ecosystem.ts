@@ -88,6 +88,7 @@ export const network = {
   follow: (id: string) => api(`/follows/${id}`, { method: 'POST', body: '{}' }),
   unfollow: (id: string) => api(`/follows/${id}`, { method: 'DELETE' }),
   block: (id: string) => api(`/blocks/${id}`, { method: 'POST', body: '{}' }),
+  blocks: () => api<Array<{ user_id: string; name: string; blocked_at: string }>>('/blocks'),
   unblock: (id: string) => api(`/blocks/${id}`, { method: 'DELETE' }),
   report: (targetType: string, targetId: string, reason: string) =>
     api('/reports', { method: 'POST', body: JSON.stringify({ target_type: targetType, target_id: targetId, reason }) }),
@@ -175,6 +176,7 @@ export const communities = {
   bookmark: (id: string) => api<{ is_bookmarked: boolean }>(`/posts/${id}/bookmark`, { method: 'POST', body: '{}' }),
   bookmarks: () => api<CommunityPost[]>('/bookmarks'),
   removePost: (id: string) => api(`/posts/${id}`, { method: 'DELETE' }),
+  removeComment: (id: string) => api(`/comments/${id}`, { method: 'DELETE' }),
 };
 
 export interface StudyGroup {

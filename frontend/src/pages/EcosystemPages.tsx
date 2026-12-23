@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { eco, type College } from '../api/ecosystem';
 import { EmptyState, Notice, PageHeader } from '../components/ui';
@@ -482,22 +482,57 @@ export function ConnectionActions({ s }: { s: PublicStudent }) {
 export function ConnectionsPage() {
   const queryClient = useQueryClient();
   const [box, setBox] = useState('accepted');
+  const [notice, setNotice] = useState<string | null>(null);
   const { data, isLoading } = useQuery({
     queryKey: ['connections', box], queryFn: () => network.connections(box),
+    enabled: box !== 'blocked',
+  });
+  const { data: blocked, isLoading: blockedLoading } = useQuery({
+    queryKey: ['blocks'], queryFn: network.blocks, enabled: box === 'blocked',
   });
   const act = async (fn: () => Promise<unknown>) => {
-    await fn(); queryClient.invalidateQueries({ queryKey: ['connections'] });
+    await fn();
+    queryClient.invalidateQueries({ queryKey: ['connections'] });
+    queryClient.invalidateQueries({ queryKey: ['blocks'] });
   };
   return (
     <div className="space-y-6">
       <PageHeader title="My Network" subtitle="Connections, pending requests and people you follow across colleges." />
+      {notice && <Notice>{notice}</Notice>}
       <div className="flex gap-2">
-        {[['accepted', 'Connections'], ['incoming', 'Requests received'], ['outgoing', 'Requests sent']].map(([k, label]) => (
+        {[['accepted', 'Connections'], ['incoming', 'Requests received'], ['outgoing', 'Requests sent'], ['blocked', 'Blocked']].map(([k, label]) => (
           <button key={k} type="button" onClick={() => setBox(k)}
             className={box === k ? 'btn-primary !py-1.5' : 'btn-secondary !py-1.5'}>{label}</button>
         ))}
       </div>
-      {isLoading ? <p className="text-slate-500">Loading…</p>
+      {box === 'blocked' ? (
+        blockedLoading ? <p className="text-slate-500">Loading…</p>
+        : !blocked?.length ? (
+          <EmptyState title="No blocked students">
+            Students you block cannot see your profile or contact you. They will appear here so you can unblock them.
+          </EmptyState>
+        ) : (
+          <ul className="max-w-2xl divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white px-4">
+            {blocked.map((b) => (
+              <li key={b.user_id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                <span>
+                  <strong>{b.name}</strong>
+                  <span className="block text-slate-500">
+                    Blocked {new Date(b.blocked_at).toLocaleDateString()}
+                  </span>
+                </span>
+                <button type="button" className="btn-secondary !py-1.5"
+                  onClick={async () => {
+                    await act(() => network.unblock(b.user_id));
+                    setNotice(`${b.name} unblocked. They can see your public profile again; no connection was restored.`);
+                  }}>
+                  Unblock
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : isLoading ? <p className="text-slate-500">Loading…</p>
         : !data?.length ? <EmptyState title="Nothing here yet">Discover students and send your first connection request.</EmptyState>
         : (
           <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -958,9 +993,12 @@ export function CommunitiesPage() {
   );
 }
 
-function PostCard({ p }: { p: CommunityPost }) {
+function PostCard({ p, canModerate = false }: { p: CommunityPost; canModerate?: boolean }) {
   const queryClient = useQueryClient();
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['community-posts'] });
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['community-posts'] });
+    queryClient.invalidateQueries({ queryKey: ['bookmarks'] });
+  };
   return (
     <article className="card space-y-2">
       <div className="flex items-start justify-between gap-3">
@@ -980,8 +1018,40 @@ function PostCard({ p }: { p: CommunityPost }) {
         <button type="button" className="btn-secondary !py-1"
           onClick={async () => { await communities.bookmark(p.id); refresh(); }}>
           {p.is_bookmarked ? 'Bookmarked' : 'Bookmark'}</button>
+        {(canModerate || p.author?.is_self) && (
+          <button type="button" className="btn-secondary !py-1 !text-red-600"
+            onClick={async () => {
+              if (window.confirm('Remove this post? It will no longer be visible.')) {
+                await communities.removePost(p.id); refresh();
+              }
+            }}>
+            Remove post</button>
+        )}
       </div>
     </article>
+  );
+}
+
+export function BookmarksPage() {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['bookmarks'], queryFn: communities.bookmarks,
+  });
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Saved Posts"
+        subtitle="Community posts you bookmarked. Removing a bookmark here does not delete the post." />
+      {isLoading ? <p className="text-slate-500">Loading saved posts…</p>
+        : error ? <Notice tone="error">Could not load saved posts. Please refresh.</Notice>
+        : !data?.length ? (
+          <EmptyState title="No saved posts yet">
+            Bookmark a post in any community and it will be listed here.
+          </EmptyState>
+        ) : (
+          <section className="grid gap-4 lg:grid-cols-2">
+            {data.map((p) => <PostCard key={p.id} p={p} />)}
+          </section>
+        )}
+    </div>
   );
 }
 
@@ -1087,7 +1157,13 @@ export function CommunityDetailPage() {
       </div>
       {isLoading ? <p className="text-slate-500">Loading discussions…</p>
         : !posts?.length ? <EmptyState title="No discussions yet">Start the first conversation above.</EmptyState>
-        : <section className="grid gap-4 lg:grid-cols-2">{posts.map((p) => <PostCard key={p.id} p={p} />)}</section>}
+        : (
+          <section className="grid gap-4 lg:grid-cols-2">
+            {posts.map((p) => (
+              <PostCard key={p.id} p={p} canModerate={c.my_role === 'admin' || c.my_role === 'moderator'} />
+            ))}
+          </section>
+        )}
     </div>
   );
 }
@@ -1095,16 +1171,25 @@ export function CommunityDetailPage() {
 export function PostDetailPage() {
   const { postId = '' } = useParams();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [body, setBody] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
   const { data: p, isLoading, error } = useQuery({
     queryKey: ['post', postId], queryFn: () => communities.post(postId),
   });
+  const { data: community } = useQuery({
+    queryKey: ['community', p?.community_id],
+    queryFn: () => communities.get(p!.community_id),
+    enabled: !!p?.community_id,
+  });
+  const canModerate = community?.my_role === 'admin' || community?.my_role === 'moderator';
   if (isLoading) return <p className="text-slate-500">Loading…</p>;
   if (error || !p) return <p role="alert" className="card text-red-700">Post not found.</p>;
   return (
     <div className="max-w-3xl space-y-6">
       <PageHeader title={p.title}
         subtitle={`by ${p.author?.name ?? 'Student'}${p.author?.college ? ` · ${p.author.college}` : ''}`} />
+      {notice && <Notice>{notice}</Notice>}
       <section className="card space-y-3">
         <p className="whitespace-pre-wrap text-sm text-slate-700">{p.body}</p>
         <div className="flex gap-2">
@@ -1116,6 +1201,20 @@ export function PostDetailPage() {
             const reason = window.prompt('Why are you reporting this post?');
             if (reason) network.report('post', p.id, reason);
           }}>Report</button>
+          {(canModerate || p.author?.is_self) && (
+            <button type="button" className="btn-secondary !py-1.5 !text-red-600"
+              onClick={async () => {
+                if (!window.confirm('Remove this post? It will no longer be visible.')) return;
+                try {
+                  await communities.removePost(p.id);
+                  queryClient.invalidateQueries({ queryKey: ['community-posts'] });
+                  navigate(`/communities/${p.community_id}`);
+                } catch (e) {
+                  setNotice(e instanceof Error ? e.message : 'Could not remove post');
+                }
+              }}>
+              Remove post</button>
+          )}
         </div>
       </section>
       <section className="space-y-3">
@@ -1125,6 +1224,19 @@ export function PostDetailPage() {
             <p className="text-sm"><strong>{c.author?.name ?? 'Student'}</strong>
               {c.is_answer ? ' · Answer' : ''}</p>
             <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{c.body}</p>
+            {(canModerate || c.author?.is_self) && (
+              <button type="button" className="mt-2 text-sm font-medium text-red-600"
+                onClick={async () => {
+                  if (!window.confirm('Delete this comment?')) return;
+                  try {
+                    await communities.removeComment(c.id);
+                    queryClient.invalidateQueries({ queryKey: ['post', postId] });
+                  } catch (e) {
+                    setNotice(e instanceof Error ? e.message : 'Could not delete comment');
+                  }
+                }}>
+                Delete comment</button>
+            )}
           </article>
         ))}
         <div className="card space-y-3">
@@ -1229,12 +1341,42 @@ export function StudyGroupDetailPage() {
   const [note, setNote] = useState('');
   const [minutes, setMinutes] = useState('60');
   const [session, setSession] = useState({ kind: 'study', title: '', scheduled_at: '' });
+  const [inviteUserId, setInviteUserId] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
   const { data: g, isLoading, error } = useQuery({
     queryKey: ['study-group', groupId], queryFn: () => studyGroups.get(groupId),
   });
+  const { data: connections } = useQuery({
+    queryKey: ['connections', 'accepted'],
+    queryFn: () => network.connections('accepted'),
+    enabled: !!g?.is_member,
+  });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['study-group', groupId] });
   if (isLoading) return <p className="text-slate-500">Loading group…</p>;
-  if (error || !g) return <p role="alert" className="card text-red-700">Study group not found.</p>;
+  if (error || !g) {
+    // A private group is hidden from non-members, including invitees, so the
+    // invitation (from your notifications) is accepted from here.
+    return (
+      <div className="max-w-xl space-y-4">
+        <p role="alert" className="card text-red-700">
+          This study group is private or no longer exists. If a member invited you,
+          accept the invitation to join.
+        </p>
+        {notice && <Notice>{notice}</Notice>}
+        <button type="button" className="btn-primary"
+          onClick={async () => {
+            try {
+              await studyGroups.acceptInvite(groupId);
+              setNotice('Invitation accepted. Loading the group…');
+              refresh();
+            } catch (e) {
+              setNotice(e instanceof Error ? e.message : 'No invitation found for this group');
+            }
+          }}>
+          Accept invitation</button>
+      </div>
+    );
+  }
   return (
     <div className="max-w-4xl space-y-6">
       <PageHeader title={g.name} subtitle={`${g.topic} · ${g.member_count} members · ${g.total_minutes ?? 0} minutes logged`} />
@@ -1252,7 +1394,33 @@ export function StudyGroupDetailPage() {
           <button type="button" className="btn-primary" onClick={async () => { await studyGroups.join(g.id); refresh(); }}>
             Join group</button>
         )}
+        {g.is_member && (
+          <div className="flex flex-wrap items-center gap-2 pt-2">
+            <label className="sr-only" htmlFor="invite-connection">Invite a connection</label>
+            <select id="invite-connection" className="input max-w-xs" value={inviteUserId}
+              onChange={(e) => setInviteUserId(e.target.value)}>
+              <option value="">Invite a connection…</option>
+              {(connections ?? [])
+                .filter((c) => !(g.members ?? []).some((m) => m.student?.user_id === c.student.user_id))
+                .map((c) => (
+                  <option key={c.connection_id} value={c.student.user_id}>{c.student.name}</option>
+                ))}
+            </select>
+            <button type="button" className="btn-secondary" disabled={!inviteUserId}
+              onClick={async () => {
+                try {
+                  await studyGroups.invite(g.id, inviteUserId);
+                  setNotice('Invitation sent. They can accept it from their notifications.');
+                  setInviteUserId('');
+                } catch (e) {
+                  setNotice(e instanceof Error ? e.message : 'Could not send invitation');
+                }
+              }}>
+              Send invitation</button>
+          </div>
+        )}
       </section>
+      {notice && <Notice>{notice}</Notice>}
       <section className="card space-y-3">
         <h2 className="font-semibold">Sessions</h2>
         {g.sessions?.length ? g.sessions.map((s) => (

@@ -17,6 +17,7 @@ const STUDENT_NAV: NavItem[] = [
   { to: '/announcements', label: 'Announcements' },
   { to: '/collab-projects', label: 'Project Collaboration' },
   { to: '/communities', label: 'Communities' },
+  { to: '/bookmarks', label: 'Saved Posts' },
   { to: '/study-groups', label: 'Study Groups' },
   { to: '/events', label: 'Events & Opportunities' },
   { to: '/messages', label: 'Messages' },
