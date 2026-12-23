@@ -26,7 +26,7 @@ const AnalyticsPage = lazy(() =>
   import('./pages/AnalyticsPages').then((m) => ({ default: m.AnalyticsPage })));
 const AdminPage = lazy(() =>
   import('./pages/AnalyticsPages').then((m) => ({ default: m.AdminPage })));
-import { InstitutionsPage, StudentDetailPage, StudentsPage } from './pages/StaffPages';
+import { AffiliationsPage, InstitutionsPage, StudentDetailPage, StudentsPage } from './pages/StaffPages';
 import { CollegeDetailPage, CollegesPage, CollabProjectDetailPage, CollabProjectsPage, CommunitiesPage, CommunityDetailPage, PostDetailPage, AccountabilityPage, ConversationPage, EventDetailPage, EventsPage, MessagesPage, StudyGroupDetailPage, StudyGroupsPage, ConnectionsPage, DiscoverPage, NotificationsPage, PublicProfilePage } from './pages/EcosystemPages';
 import type { Role } from './types';
 
@@ -81,6 +81,7 @@ export default function App() {
         <Route path="students" element={<Protected roles={STAFF}><StudentsPage /></Protected>} />
         <Route path="students/:userId" element={<Protected roles={STAFF}><StudentDetailPage /></Protected>} />
         <Route path="institutions" element={<Protected roles={STAFF}><InstitutionsPage /></Protected>} />
+        <Route path="affiliations" element={<Protected roles={STAFF}><AffiliationsPage /></Protected>} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="colleges" element={<Protected roles={['student']}><CollegesPage /></Protected>} />
         <Route path="discover" element={<Protected roles={['student']}><DiscoverPage /></Protected>} />

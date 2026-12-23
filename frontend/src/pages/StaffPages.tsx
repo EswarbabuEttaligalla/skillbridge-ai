@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { institutionService, profileService, studentService } from '../api/services';
+import { eco } from '../api/ecosystem';
 import { useAuth } from '../context/AuthContext';
 import { EmptyState, Modal, Notice, PageHeader } from '../components/ui';
 import type { Department, Institution } from '../types';
@@ -438,5 +439,106 @@ function InstitutionCard({ institution, canManage, onNotice }: {
         </Modal>
       )}
     </section>
+  );
+}
+
+export function AffiliationsPage() {
+  const queryClient = useQueryClient();
+  const [collegeId, setCollegeId] = useState('');
+  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
+
+  const { data: institutions, isLoading: instLoading } = useQuery({
+    queryKey: ['institutions'],
+    queryFn: institutionService.list,
+  });
+  const selectedId = collegeId || institutions?.[0]?.id || '';
+  const { data: requests, isLoading, error } = useQuery({
+    queryKey: ['affiliation-requests', selectedId],
+    queryFn: () => eco.affiliationRequests(selectedId),
+    enabled: !!selectedId,
+  });
+  // Students who explicitly requested verification first, then unverified selections.
+  const queue = [...(requests ?? [])].sort((a, b) =>
+    (a.affiliation_status === 'pending' ? 0 : 1) - (b.affiliation_status === 'pending' ? 0 : 1));
+
+  const decide = useMutation({
+    mutationFn: ({ membershipId, approve }: { membershipId: string; approve: boolean }) =>
+      eco.decideAffiliation(selectedId, membershipId, approve, rejectReasons[membershipId]),
+    onSuccess: (result) => {
+      setNotice({
+        tone: 'success',
+        text: result.affiliation_status === 'verified'
+          ? 'Affiliation verified. The student has been notified.'
+          : 'Affiliation not approved. The student was notified with your reason and can request again.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['affiliation-requests', selectedId] });
+    },
+    onError: (e) => setNotice({ tone: 'error', text: e instanceof Error ? e.message : 'Decision failed' }),
+  });
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Affiliation Verification"
+        subtitle="Students who selected your college but are not yet verified. Approving marks their college affiliation verified; rejecting requires a reason the student will see." />
+      {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}
+      {instLoading && <p className="text-slate-500">Loading institutions…</p>}
+      {institutions && institutions.length === 0 && (
+        <EmptyState title="No institutions visible">No institution is linked to your account yet.</EmptyState>
+      )}
+      {institutions && institutions.length > 1 && (
+        <div>
+          <label className="label" htmlFor="affiliation-college">Institution</label>
+          <select id="affiliation-college" className="input max-w-md" value={selectedId}
+            onChange={(e) => setCollegeId(e.target.value)}>
+            {institutions.map((inst) => (
+              <option key={inst.id} value={inst.id}>{inst.name}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      {selectedId && isLoading && <p className="text-slate-500">Loading affiliation requests…</p>}
+      {selectedId && error && (
+        <Notice tone="error">You cannot review affiliations for this institution, or the queue failed to load.</Notice>
+      )}
+      {selectedId && requests && queue.length === 0 && (
+        <EmptyState title="No unverified affiliations">
+          Every student who selected this college is verified, or none have selected it yet.
+        </EmptyState>
+      )}
+      {queue.length > 0 && (
+        <section className="card">
+          <h2 className="font-semibold">Awaiting review ({queue.length})</h2>
+          <ul className="mt-2 divide-y divide-slate-100">
+            {queue.map((r) => (
+              <li key={r.membership_id} className="space-y-2 py-3 text-sm">
+                <p>
+                  <strong>{r.full_name}</strong>
+                  <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold capitalize">
+                    {r.affiliation_status === 'pending' ? 'Verification requested' : 'Selected, unverified'}
+                  </span>
+                  <span className="block text-slate-500">{r.email}</span>
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" className="btn-primary !py-1.5" disabled={decide.isPending}
+                    onClick={() => decide.mutate({ membershipId: r.membership_id, approve: true })}>
+                    Approve affiliation
+                  </button>
+                  <input className="input max-w-sm" placeholder="Rejection reason (required)"
+                    aria-label={`Rejection reason for ${r.full_name}`}
+                    value={rejectReasons[r.membership_id] ?? ''}
+                    onChange={(e) => setRejectReasons({ ...rejectReasons, [r.membership_id]: e.target.value })} />
+                  <button type="button" className="btn-secondary !py-1.5"
+                    disabled={decide.isPending || !(rejectReasons[r.membership_id] ?? '').trim()}
+                    onClick={() => decide.mutate({ membershipId: r.membership_id, approve: false })}>
+                    Reject
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 }

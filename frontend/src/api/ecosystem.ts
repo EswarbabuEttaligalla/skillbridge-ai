@@ -23,6 +23,11 @@ const qs = (params: Record<string, string | number | undefined>) => {
   return s ? `?${s}` : '';
 };
 
+export interface AffiliationRequest {
+  membership_id: string; user_id: string; full_name: string;
+  email: string; affiliation_status: string;
+}
+
 export const eco = {
   colleges: (q = '') => api<College[]>(`/colleges${qs({ q, limit: 20 })}`),
   college: (id: string) => api<College>(`/colleges/${id}`),
@@ -33,6 +38,12 @@ export const eco = {
   requestCollege: (body: Record<string, string>) =>
     api<CollegeRequest>('/college-requests', { method: 'POST', body: JSON.stringify(body) }),
   myCollegeRequests: () => api<CollegeRequest[]>('/college-requests/mine'),
+  affiliationRequests: (collegeId: string) =>
+    api<AffiliationRequest[]>(`/colleges/${collegeId}/affiliation-requests`),
+  decideAffiliation: (collegeId: string, membershipId: string, approve: boolean, reason?: string) =>
+    api<{ membership_id: string; affiliation_status: string }>(
+      `/colleges/${collegeId}/affiliation-requests/${membershipId}/decide`,
+      { method: 'POST', body: JSON.stringify({ approve, reason: reason || undefined }) }),
 };
 
 export interface PublicStudent {
