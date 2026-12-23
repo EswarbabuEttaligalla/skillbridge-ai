@@ -316,3 +316,23 @@ def answer_question(db: Session, user_id: uuid.UUID, question: str) -> dict:
         "note": "Personal citations come from your records; catalogue citations are "
         "general guidance. No other student's data is ever retrieved.",
     }
+
+
+def retrieve_citations(db: Session, user_id: uuid.UUID, question: str, limit: int = 5) -> list[dict]:
+    """Owner-scoped local TF-IDF citations only.
+
+    No external inference call is made and no student context leaves the
+    process; used by the Career Mentor to keep its strict zero-cost
+    guarantee regardless of any optional provider configuration.
+    """
+    return [
+        {
+            "index": i + 1,
+            "title": s["title"],
+            "source_type": s["source_type"],
+            "source_ref": s["source_ref"],
+            "relevance": s["relevance"],
+            "personal": s["personal"],
+        }
+        for i, s in enumerate(retrieve(db, user_id, question, limit=limit))
+    ]

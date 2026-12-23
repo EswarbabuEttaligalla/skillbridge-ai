@@ -23,7 +23,7 @@ from app.models.platform import (
     StudentProject,
 )
 from app.services.catalogue import skill_gap_report, student_evidence
-from app.services.rag import answer_question
+from app.services.rag import retrieve_citations
 
 ENGINE = "local-deterministic-nlp"
 
@@ -264,12 +264,14 @@ def mentor_answer(db: Session, user: User, question: str, history: list[str] | N
             f"{facts['roadmap_tasks_done']}/{facts['roadmap_tasks_total']} roadmap tasks done. "
             "Ask me about gaps, projects, a weekly plan, interviews or your resume."
         )
-    rag = answer_question(db, user.id, question)
+    # Strict zero-cost: local owner-scoped retrieval for citations only;
+    # no external inference call, no student context leaves the process.
+    citations = retrieve_citations(db, user.id, question)
     return {
         "answer": answer,
         "intent": intent,
         "engine": ENGINE,
-        "citations": rag.get("citations", []),
+        "citations": citations,
         "verified_facts": facts,
         "resume_mentioned_skills": ctx["resume_mentioned_skills"],
         "priority_gaps": gaps[:4],
