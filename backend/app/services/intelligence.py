@@ -935,16 +935,20 @@ def community_intelligence(db: Session, user: User) -> dict:
             )
     facts = ctx["verified_facts"]
     # Transparent preparation indicator: weighted, components disclosed.
+    latest_interview_percent = round((facts["latest_interview_score"] or 0) * 10, 1)
     components = {
         "verified_coverage": facts["coverage_percent"] or 0,
-        "interview_average": round((facts["latest_interview_score"] or 0) * 10, 1),
+        # Latest interview score as a percent (not an average).
+        # "interview_average" is kept as a deprecated backward-compat alias.
+        "latest_interview_percent": latest_interview_percent,
+        "interview_average": latest_interview_percent,
         "roadmap_completion": round(100 * facts["roadmap_tasks_done"] / facts["roadmap_tasks_total"], 1)
         if facts["roadmap_tasks_total"]
         else 0,
     }
     indicator = round(
         0.6 * components["verified_coverage"]
-        + 0.2 * components["interview_average"]
+        + 0.2 * components["latest_interview_percent"]
         + 0.2 * components["roadmap_completion"],
         1,
     )
@@ -966,7 +970,12 @@ def community_intelligence(db: Session, user: User) -> dict:
         "placement_preparation_indicator": {
             "score_percent": indicator,
             "components": components,
-            "weights": {"verified_coverage": 0.6, "interview_average": 0.2, "roadmap_completion": 0.2},
+            "weights": {
+                "verified_coverage": 0.6,
+                "latest_interview_percent": 0.2,
+                "interview_average": 0.2,  # deprecated alias
+                "roadmap_completion": 0.2,
+            },
             "note": "Preparation indicator only — not a job-selection probability.",
         },
     }
