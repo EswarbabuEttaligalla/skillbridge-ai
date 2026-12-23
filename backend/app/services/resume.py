@@ -42,6 +42,11 @@ ACTION_VERBS = {
 MAX_PDF_PAGES = 30
 MAX_DOCX_UNCOMPRESSED = 50 * 1024 * 1024
 MAX_DOCX_ENTRIES = 200
+# A small compressed file can expand to megabytes of text; parsing/skill
+# regexes over unbounded text is a CPU/memory DoS. ~200k chars is far
+# beyond any real resume, so extracted text is truncated to this cap
+# before it is stored or parsed.
+MAX_EXTRACTED_TEXT_CHARS = 200_000
 
 
 def extract_pdf(data: bytes) -> tuple[str, int]:
@@ -51,9 +56,14 @@ def extract_pdf(data: bytes) -> tuple[str, int]:
     if len(doc) > MAX_PDF_PAGES:
         raise ValueError(f"PDF has more than {MAX_PDF_PAGES} pages")
     pages = []
+    total = 0
     for i, page in enumerate(doc):
-        pages.append(f"\n[Page {i + 1}]\n" + page.get_text())
-    return "".join(pages).strip(), len(doc)
+        chunk = f"\n[Page {i + 1}]\n" + page.get_text()
+        pages.append(chunk[: MAX_EXTRACTED_TEXT_CHARS - total])
+        total += len(chunk)
+        if total >= MAX_EXTRACTED_TEXT_CHARS:
+            break
+    return "".join(pages).strip()[:MAX_EXTRACTED_TEXT_CHARS], len(doc)
 
 
 def extract_docx(data: bytes) -> tuple[str, int]:
@@ -68,11 +78,18 @@ def extract_docx(data: bytes) -> tuple[str, int]:
         if sum(info.file_size for info in infos) > MAX_DOCX_UNCOMPRESSED:
             raise ValueError("DOCX uncompressed size exceeds the safety limit")
     document = docx.Document(io.BytesIO(data))
-    lines = [p.text for p in document.paragraphs]
+    lines: list[str] = []
+    total = 0
+    texts = [p.text for p in document.paragraphs]
     for table in document.tables:
         for row in table.rows:
-            lines.append(" | ".join(cell.text for cell in row.cells))
-    return "\n".join(lines).strip(), 1
+            texts.append(" | ".join(cell.text for cell in row.cells))
+    for text in texts:
+        lines.append(text[: MAX_EXTRACTED_TEXT_CHARS - total])
+        total += len(text) + 1
+        if total >= MAX_EXTRACTED_TEXT_CHARS:
+            break
+    return "\n".join(lines).strip()[:MAX_EXTRACTED_TEXT_CHARS], 1
 
 
 def split_sections(text: str) -> dict[str, str]:
@@ -139,6 +156,7 @@ def find_non_evidenced_skills(text: str) -> list[dict]:
 
 
 def parse_resume(text: str) -> dict:
+    text = text[:MAX_EXTRACTED_TEXT_CHARS]
     sections = split_sections(text)
     emails = re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", text)
     phones = re.findall(r"\+?\d[\d\s\-()]{8,}\d", text)
@@ -165,6 +183,7 @@ def parse_resume(text: str) -> dict:
 
 
 def analyse_resume(text: str, parsed: dict) -> dict:
+    text = text[:MAX_EXTRACTED_TEXT_CHARS]
     sections = set(parsed["sections_present"])
     words = len(text.split())
     bullets = [ln.strip() for ln in text.splitlines() if ln.strip().startswith(("•", "-", "*", "–"))]

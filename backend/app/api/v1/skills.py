@@ -216,6 +216,24 @@ def _own_attempt(db: Session, user: User, attempt_id: uuid.UUID) -> AssessmentAt
     return attempt
 
 
+def _expire_attempt_if_needed(db: Session, attempt: AssessmentAttempt) -> bool:
+    """Mark an in-progress attempt expired once expires_at has passed.
+
+    Returns True when the attempt is (now) expired, so callers must not
+    serve further questions or complete it for verified proficiency.
+    """
+    if attempt.status != "in_progress" or attempt.expires_at is None:
+        return attempt.status == "expired"
+    expires_at = attempt.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    if expires_at >= datetime.now(UTC):
+        return False
+    attempt.status = "expired"
+    db.commit()
+    return True
+
+
 @router.get("/learning/adaptive", dependencies=[Depends(ai_rate_limit)])
 def adaptive(user: User = Depends(student_only), db: Session = Depends(get_db)):
     from app.services.intelligence import adaptive_learning
@@ -307,7 +325,7 @@ def _question_out(question: AssessmentQuestion) -> dict:
 @router.get("/assessments/attempts/{attempt_id}/next")
 def next_question(attempt_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
     attempt = _own_attempt(db, user, attempt_id)
-    if attempt.status != "in_progress":
+    if attempt.status != "in_progress" or _expire_attempt_if_needed(db, attempt):
         return {"attempt": _attempt_out(db, attempt), "question": None}
     answered_ids = {
         a.question_id
@@ -464,9 +482,7 @@ def submit_answer(
     attempt = _own_attempt(db, user, attempt_id)
     if attempt.status != "in_progress":
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Attempt already completed")
-    if attempt.expires_at and attempt.expires_at.replace(tzinfo=UTC) < datetime.now(UTC):
-        attempt.status = "expired"
-        db.commit()
+    if _expire_attempt_if_needed(db, attempt):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Assessment time expired")
     question = db.get(AssessmentQuestion, payload.question_id)
     if not question or question.category != attempt.category:
@@ -579,9 +595,15 @@ def _complete_attempt(db: Session, attempt: AssessmentAttempt, answers: list) ->
 @router.post("/assessments/attempts/{attempt_id}/finish")
 def finish_attempt(attempt_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
     attempt = _own_attempt(db, user, attempt_id)
+    if attempt.status == "in_progress" and _expire_attempt_if_needed(db, attempt):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Assessment time expired")
     if attempt.status == "in_progress":
         answers = db.scalars(select(AssessmentAnswer).where(AssessmentAnswer.attempt_id == attempt.id)).all()
-        minimum = -(-attempt.total_questions * 4 // 5)  # ceil(80%)
+        # All requested questions must be answered (unless the pool is
+        # exhausted): finishing at 80% let students cherry-pick which
+        # questions/skills count toward verified proficiency, since
+        # per-skill proficiency averages only answered questions.
+        minimum = attempt.total_questions
         answered_ids = {a.question_id for a in answers}
         pool_exhausted = not [
             q for q in _available_pool(db, attempt.category) if q.id not in answered_ids

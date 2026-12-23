@@ -1869,6 +1869,16 @@ def community_out(db: Session, viewer: User, c: Community) -> dict:
     }
 
 
+def _require_community_scope(db: Session, user: User, c: Community) -> None:
+    """Institution-scoped communities are visible/usable only by students
+    with a verified affiliation to that institution (same rule as creating
+    one). Community membership alone does not grant scope, so members who
+    joined before this check cannot bypass it. Non-scoped communities are
+    unaffected. 404 so existence is not confirmed to outsiders."""
+    if c.institution_id is not None and c.institution_id not in verified_institution_ids(db, user.id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Community not found")
+
+
 class TagSuggestIn(BaseModel):
     title: str = Field(min_length=3, max_length=300)
     body: str = Field(default="", max_length=5000)
@@ -1901,7 +1911,10 @@ def list_communities(
     db: Session = Depends(get_db),
 ):
     ensure_seed_communities(db)
-    stmt = select(Community)
+    verified = verified_institution_ids(db, user.id)
+    stmt = select(Community).where(
+        or_(Community.institution_id.is_(None), Community.institution_id.in_(verified))
+    )
     if q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(or_(Community.name.ilike(like), Community.description.ilike(like)))
@@ -1941,6 +1954,7 @@ def community_detail(
     c = db.get(Community, community_id)
     if not c:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Community not found")
+    _require_community_scope(db, user, c)
     data = community_out(db, user, c)
     members = db.scalars(select(CommunityMember).where(CommunityMember.community_id == c.id).limit(100))
     data["members"] = [
@@ -1960,6 +1974,7 @@ def join_community(
     c = db.get(Community, community_id)
     if not c:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Community not found")
+    _require_community_scope(db, user, c)
     if not db.scalar(
         select(CommunityMember).where(
             CommunityMember.community_id == c.id, CommunityMember.user_id == user.id
@@ -2021,6 +2036,9 @@ def list_posts(
     user: User = Depends(student_only),
     db: Session = Depends(get_db),
 ):
+    community = db.get(Community, community_id)
+    if community is not None:
+        _require_community_scope(db, user, community)
     stmt = select(CommunityPost).where(
         CommunityPost.community_id == community_id, CommunityPost.is_removed.is_(False)
     )
@@ -2054,6 +2072,7 @@ def create_post(
     c = db.get(Community, community_id)
     if not c:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Community not found")
+    _require_community_scope(db, user, c)
     if not db.scalar(
         select(CommunityMember).where(
             CommunityMember.community_id == c.id, CommunityMember.user_id == user.id
@@ -2072,6 +2091,9 @@ def post_detail(post_id: uuid.UUID, user: User = Depends(student_only), db: Sess
     p = db.get(CommunityPost, post_id)
     if not p or p.is_removed or is_blocked(db, user.id, p.author_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Post not found")
+    community = db.get(Community, p.community_id)
+    if community is not None:
+        _require_community_scope(db, user, community)
     data = post_out(db, user, p)
     comments = db.scalars(
         select(PostComment)
@@ -2109,6 +2131,9 @@ def create_comment(
     p = db.get(CommunityPost, post_id)
     if not p or p.is_removed or is_blocked(db, user.id, p.author_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Post not found")
+    community = db.get(Community, p.community_id)
+    if community is not None:
+        _require_community_scope(db, user, community)
     if not db.scalar(
         select(CommunityMember).where(
             CommunityMember.community_id == p.community_id, CommunityMember.user_id == user.id

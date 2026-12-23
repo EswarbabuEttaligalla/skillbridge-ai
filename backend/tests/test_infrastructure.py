@@ -87,7 +87,7 @@ def test_smtp_email_service_sends_with_tls_and_login(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def starttls(self):
+        def starttls(self, context=None):
             calls["tls"] = True
 
         def login(self, username, password):

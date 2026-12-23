@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_JWT_SECRET = "dev-only-change-me-in-production-please-32chars"
@@ -11,6 +11,13 @@ class Settings(BaseSettings):
 
     app_name: str = "SkillBridge AI API"
     environment: str = "development"
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def _normalize_environment(cls, value):
+        # "Production"/" PRODUCTION " must not bypass production fail-fast
+        # checks (or dev-token gating) that compare against lowercase.
+        return value.strip().lower() if isinstance(value, str) else value
     # Production MUST set a PostgreSQL URL, e.g.
     # postgresql+psycopg://user:pass@host:5432/skillbridge
     # SQLite default exists only so local dev/tests run with zero setup.
@@ -26,6 +33,7 @@ class Settings(BaseSettings):
     expose_dev_tokens: bool = False
     auth_rate_limit_per_minute: int = 30
     ai_rate_limit_per_minute: int = 60
+    resume_rate_limit_per_minute: int = 10
     # Per-account failed-login throttle (credential stuffing), plus
     # tighter buckets for token/password endpoints. Refresh is generous:
     # the frontend calls it on session restore and access-token expiry.

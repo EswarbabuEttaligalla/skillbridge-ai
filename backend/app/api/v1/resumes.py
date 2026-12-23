@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.permissions import ai_rate_limit, require_roles
+from app.core.permissions import ai_rate_limit, require_roles, resume_rate_limit
 from app.db.session import get_db
 from app.models.entities import Role, User
 from app.models.platform import EvidenceType, JobDescription, Resume, ResumeComparison, Skill, StudentSkill
@@ -17,6 +17,7 @@ from app.services import core as svc
 from app.services.antivirus import InfectedFileError, enforce_scan
 from app.services.catalogue import ensure_catalogue, record_evidence
 from app.services.resume import (
+    MAX_EXTRACTED_TEXT_CHARS,
     analyse_resume,
     compare_resume_to_job,
     extract_docx,
@@ -138,6 +139,7 @@ def process_resume_by_id(db: Session, resume_id: str) -> str:
             text, pages = extract_pdf(data)
         else:
             text, pages = extract_docx(data)
+        text = text[:MAX_EXTRACTED_TEXT_CHARS]
         if len(text.split()) < 30:
             resume.status = "needs_ocr"
             resume.error = (
@@ -200,7 +202,7 @@ def _process(db: Session, resume: Resume) -> None:
         db.refresh(resume)
 
 
-@router.post("/resumes", status_code=status.HTTP_201_CREATED)
+@router.post("/resumes", status_code=status.HTTP_201_CREATED, dependencies=[Depends(resume_rate_limit)])
 async def upload_resume(
     file: UploadFile = File(...), user: User = Depends(student_only), db: Session = Depends(get_db)
 ):
@@ -323,7 +325,7 @@ def activate_resume(resume_id: uuid.UUID, user: User = Depends(student_only), db
     return resume_out(resume)
 
 
-@router.post("/resumes/{resume_id}/reprocess")
+@router.post("/resumes/{resume_id}/reprocess", dependencies=[Depends(resume_rate_limit)])
 def reprocess_resume(resume_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
     resume = _own_resume(db, user, resume_id)
     _process(db, resume)

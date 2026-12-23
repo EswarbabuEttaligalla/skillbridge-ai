@@ -423,6 +423,12 @@ def remove_staff(
     target = db.get(User, user_id)
     if not membership or not target or target.role == Role.student:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Staff member not found in this institution")
+    if target.role == Role.platform_admin:
+        # A platform admin who happens to hold a membership here must never
+        # be removed/deactivated through institution staff management.
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Platform administrators cannot be removed as institution staff"
+        )
     if target.role == Role.college_admin and user.role != Role.platform_admin:
         # A college admin may not remove a peer admin; platform admin decides.
         raise HTTPException(

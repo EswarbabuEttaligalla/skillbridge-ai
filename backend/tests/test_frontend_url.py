@@ -42,7 +42,7 @@ def test_verification_link_uses_frontend_url_without_double_slash(monkeypatch):
         def __exit__(self, *a):
             return False
 
-        def starttls(self):
+        def starttls(self, context=None):
             pass
 
         def login(self, *a):

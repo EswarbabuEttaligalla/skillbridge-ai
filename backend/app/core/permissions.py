@@ -202,6 +202,13 @@ def clear_rate_limit(key: str) -> None:
     _hits.pop(key, None)
 
 
+def resume_rate_limit(user: User = Depends(get_current_user)) -> None:
+    """Per-user bucket shared by resume upload + reprocess (both trigger
+    document extraction/parsing, so they share one allowance)."""
+    settings = get_settings()
+    _enforce_rate_limit(f"resume:{user.id}", settings.resume_rate_limit_per_minute)
+
+
 def ai_rate_limit(request: Request, user: User = Depends(get_current_user)) -> None:
     """Per-user rate limit for AI/intelligence endpoints.
 

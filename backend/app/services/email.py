@@ -9,6 +9,7 @@ real provider is configured and verified (Phase 9).
 """
 
 import logging
+import ssl
 from typing import Protocol
 
 from app.core.config import get_settings
@@ -91,7 +92,7 @@ class SmtpEmailService:
         factory = self._smtp_factory or smtplib.SMTP
         with factory(settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds) as server:
             if settings.smtp_use_tls:
-                server.starttls()
+                server.starttls(context=ssl.create_default_context())
             if settings.smtp_username:
                 server.login(settings.smtp_username, settings.smtp_password)
             server.send_message(message)
