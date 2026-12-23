@@ -324,7 +324,9 @@ def delete_jd(jd_id: uuid.UUID, user: User = Depends(student_only), db: Session 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/resume-comparisons", status_code=status.HTTP_201_CREATED, dependencies=[Depends(ai_rate_limit)])
+@router.post(
+    "/resume-comparisons", status_code=status.HTTP_201_CREATED, dependencies=[Depends(ai_rate_limit)]
+)
 def compare(payload: CompareIn, user: User = Depends(student_only), db: Session = Depends(get_db)):
     resume = _own_resume(db, user, payload.resume_id)
     jd = db.get(JobDescription, payload.job_description_id)

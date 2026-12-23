@@ -37,9 +37,7 @@ def _blocked_ids(db: Session, user_id: uuid.UUID) -> set:
     from app.models.ecosystem import Block
 
     blocked = set()
-    for r in db.scalars(
-        select(Block).where((Block.blocker_id == user_id) | (Block.blocked_id == user_id))
-    ):
+    for r in db.scalars(select(Block).where((Block.blocker_id == user_id) | (Block.blocked_id == user_id))):
         blocked.add(r.blocked_id if r.blocker_id == user_id else r.blocker_id)
     return blocked
 
@@ -295,10 +293,40 @@ _CONCEPT_SYNONYMS = {
 
 
 _STOPWORDS = {
-    "the", "a", "an", "and", "or", "to", "of", "in", "for", "is", "are",
-    "i", "we", "you", "it", "this", "that", "with", "on", "as", "at",
-    "by", "be", "so", "if", "then", "first", "because", "example",
-    "instance", "would", "use", "using", "used",
+    "the",
+    "a",
+    "an",
+    "and",
+    "or",
+    "to",
+    "of",
+    "in",
+    "for",
+    "is",
+    "are",
+    "i",
+    "we",
+    "you",
+    "it",
+    "this",
+    "that",
+    "with",
+    "on",
+    "as",
+    "at",
+    "by",
+    "be",
+    "so",
+    "if",
+    "then",
+    "first",
+    "because",
+    "example",
+    "instance",
+    "would",
+    "use",
+    "using",
+    "used",
 }
 
 
@@ -347,9 +375,7 @@ def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
                 sent_end = min([c for c in sent_end_candidates if c != -1], default=len(lowered))
                 sentence = lowered[sent_start:sent_end]
                 sent_words = {
-                    t
-                    for t in re.findall(r"[a-z0-9+#.]+", sentence)
-                    if t not in _STOPWORDS and len(t) > 2
+                    t for t in re.findall(r"[a-z0-9+#.]+", sentence) if t not in _STOPWORDS and len(t) > 2
                 }
                 # Other rubric concepts do not count as explanatory context:
                 # listing every keyword in one breath earns no credit.
@@ -377,8 +403,18 @@ def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
     # reasoning markers — repetition adds nothing.
     markers = sum(
         1
-        for w in ("because", "example", "for instance", "trade-off", "tradeoff",
-                  "however", "therefore", "so that", "when", "if ")
+        for w in (
+            "because",
+            "example",
+            "for instance",
+            "trade-off",
+            "tradeoff",
+            "however",
+            "therefore",
+            "so that",
+            "when",
+            "if ",
+        )
         if w in lowered
     )
     explanation = min(
@@ -398,8 +434,7 @@ def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
     if negated and not matched:
         overall = min(overall, 3.0)
     follow_ups = [
-        f"You didn't demonstrate {m} — how would {m} change your answer in production?"
-        for m in missing[:2]
+        f"You didn't demonstrate {m} — how would {m} change your answer in production?" for m in missing[:2]
     ] or ["Good coverage — now explain the main trade-off and when you would choose differently."]
     suggestions = []
     if missing:
@@ -448,6 +483,7 @@ def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
         "understanding. Interview evidence never creates assessment-verified "
         "proficiency.",
     }
+
 
 def interview_coach(db: Session, user: User) -> dict:
     rows = db.scalars(

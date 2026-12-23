@@ -33,7 +33,12 @@ def _post_question(client, headers, title="How to optimise SQL database queries?
     client.post(f"/api/v1/communities/{cid}/join", json={}, headers=headers)
     res = client.post(
         f"/api/v1/communities/{cid}/posts",
-        json={"kind": "question", "title": title, "body": "relational database queries slow", "tags": ["SQL"]},
+        json={
+            "kind": "question",
+            "title": title,
+            "body": "relational database queries slow",
+            "tags": ["SQL"],
+        },
         headers=headers,
     )
     assert res.status_code in (200, 201), res.text
@@ -48,7 +53,10 @@ def test_blocked_author_hidden_from_unanswered_and_duplicates(client):
     intel = client.get("/api/v1/community-intelligence", headers=me).json()
     assert any("optimise SQL" in q["title"] for q in intel["unanswered_questions"])
     # I block the author -> hidden from unanswered and duplicates.
-    assert client.post(f"/api/v1/blocks/{_user_id('author@example.com')}", headers=me).status_code in (200, 201)
+    assert client.post(f"/api/v1/blocks/{_user_id('author@example.com')}", headers=me).status_code in (
+        200,
+        201,
+    )
     intel = client.get("/api/v1/community-intelligence", headers=me).json()
     assert not any("optimise SQL" in q["title"] for q in intel["unanswered_questions"])
     dup = client.post(
