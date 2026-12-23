@@ -158,6 +158,7 @@ export function AdminPage() {
   const [suspendReasons, setSuspendReasons] = useState<Record<string, string>>({});
   const [reportStatus, setReportStatus] = useState('open');
   const [announcement, setAnnouncement] = useState({ title: '', body: '', audience: 'all' });
+  const [announcementPage, setAnnouncementPage] = useState(0);
 
   const overview = useQuery({ queryKey: ['admin-overview'], queryFn: platform.adminOverview });
   const requests = useQuery({
@@ -186,6 +187,11 @@ export function AdminPage() {
   const audit = useQuery({
     queryKey: ['audit-logs'], queryFn: () => platform.auditLogs({ limit: 50 }),
     enabled: tab === 'audit',
+  });
+  const adminAnnouncements = useQuery({
+    queryKey: ['admin-announcements', announcementPage],
+    queryFn: () => platform.adminAnnouncements({ limit: 20, offset: announcementPage * 20 }),
+    enabled: tab === 'announcements',
   });
   const config = useQuery({
     queryKey: ['admin-config'], queryFn: platform.adminConfig, enabled: tab === 'system',
@@ -453,6 +459,57 @@ export function AdminPage() {
             }, 'Announcement published.')}>
             Publish
           </button>
+        </section>
+      )}
+
+      {tab === 'announcements' && (
+        <section className="card max-w-3xl space-y-3">
+          <h2 className="font-semibold">All announcements ({adminAnnouncements.data?.total ?? 0})</h2>
+          <p className="text-sm text-slate-500">
+            Includes deactivated announcements and every audience. Deactivating hides an
+            announcement from students and staff; notifications already sent remain.
+          </p>
+          {adminAnnouncements.isLoading ? <p className="text-slate-500">Loading announcements…</p>
+            : !adminAnnouncements.data?.items.length ? (
+              <EmptyState title="No announcements yet">Publish the first one above.</EmptyState>
+            ) : (
+              <ul className="divide-y divide-slate-100 text-sm">
+                {adminAnnouncements.data.items.map((a) => (
+                  <li key={a.id} className="space-y-1 py-3">
+                    <p><strong>{a.title}</strong>
+                      <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold capitalize">
+                        {a.is_active ? 'Active' : 'Deactivated'}
+                      </span>
+                      <span className="ml-2 text-xs text-slate-400">
+                        Audience: {a.audience} · {new Date(a.created_at).toLocaleDateString()}
+                      </span></p>
+                    <p className="whitespace-pre-wrap text-slate-600">{a.body}</p>
+                    {a.is_active && (
+                      <button type="button" className="btn-secondary !py-1.5 !text-red-600"
+                        onClick={() => {
+                          if (window.confirm(`Deactivate "${a.title}"? It will no longer be shown.`)) {
+                            act(() => platform.deactivateAnnouncement(a.id), 'Announcement deactivated.');
+                          }
+                        }}>
+                        Deactivate
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          {(adminAnnouncements.data?.total ?? 0) > 20 && (
+            <nav className="flex items-center justify-between text-sm" aria-label="Announcement pages">
+              <button type="button" className="btn-secondary !py-1.5" disabled={announcementPage === 0}
+                onClick={() => setAnnouncementPage((p) => Math.max(0, p - 1))}>Previous</button>
+              <span className="text-slate-500">
+                Page {announcementPage + 1} of {Math.ceil((adminAnnouncements.data?.total ?? 0) / 20)}
+              </span>
+              <button type="button" className="btn-secondary !py-1.5"
+                disabled={(announcementPage + 1) * 20 >= (adminAnnouncements.data?.total ?? 0)}
+                onClick={() => setAnnouncementPage((p) => p + 1)}>Next</button>
+            </nav>
+          )}
         </section>
       )}
 

@@ -61,6 +61,11 @@ function StudentDashboard() {
           <p className="mt-1 text-sm text-slate-600">{a.body}</p>
         </section>
       ))}
+      {(anns ?? []).length > 3 && (
+        <Link to="/announcements" className="text-sm font-semibold text-indigo-600">
+          View all {(anns ?? []).length} announcements →
+        </Link>
+      )}
 
       <section className="grid gap-5 lg:grid-cols-3">
         <div className="card flex items-center gap-5">
@@ -140,6 +145,7 @@ function StudentDashboard() {
 
 function StaffDashboard() {
   const { user } = useAuth();
+  const { data: anns } = useQuery({ queryKey: ['announcements'], queryFn: announcements.list });
   const { data: students, isLoading, error } = useQuery({
     queryKey: ['students'],
     queryFn: () => studentService.list({ limit: 200, offset: 0 }),
@@ -168,7 +174,49 @@ function StaffDashboard() {
           <p className="mt-1 text-sm text-slate-500">See Skill Analytics for department and gap breakdowns.</p>
         </div>
       </section>
+      {(anns ?? []).length > 0 && (
+        <section className="space-y-3" aria-label="Announcements">
+          <h2 className="font-semibold">Announcements</h2>
+          {(anns ?? []).slice(0, 3).map((a) => (
+            <article key={a.id} className="card border-indigo-100 bg-indigo-50/50">
+              <h3 className="font-semibold">{a.title}</h3>
+              <p className="mt-1 text-sm text-slate-600">{a.body}</p>
+            </article>
+          ))}
+          {(anns ?? []).length > 3 && (
+            <Link to="/announcements" className="text-sm font-semibold text-indigo-600">
+              View all {(anns ?? []).length} announcements →
+            </Link>
+          )}
+        </section>
+      )}
       <Link to="/students" className="btn-primary">View students</Link>
+    </div>
+  );
+}
+
+export function AnnouncementsPage() {
+  const { data: anns, isLoading, error } = useQuery({
+    queryKey: ['announcements'], queryFn: announcements.list,
+  });
+  return (
+    <div className="max-w-3xl space-y-4">
+      <PageHeader title="Announcements"
+        subtitle="Platform announcements for your audience, newest first." />
+      {isLoading && <p className="text-slate-500">Loading announcements…</p>}
+      {error && <Notice tone="error">Could not load announcements. Please refresh.</Notice>}
+      {anns && anns.length === 0 && (
+        <p className="card text-sm text-slate-500">No announcements yet.</p>
+      )}
+      {(anns ?? []).map((a) => (
+        <article key={a.id} className="card">
+          <h2 className="font-semibold">{a.title}</h2>
+          <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{a.body}</p>
+          <p className="mt-2 text-xs text-slate-400">
+            {new Date(a.created_at).toLocaleString()} · Audience: {a.audience}
+          </p>
+        </article>
+      ))}
     </div>
   );
 }

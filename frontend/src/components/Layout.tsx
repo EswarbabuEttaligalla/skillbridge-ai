@@ -14,6 +14,7 @@ const STUDENT_NAV: NavItem[] = [
   { to: '/discover', label: 'Discover Students' },
   { to: '/connections', label: 'My Network' },
   { to: '/notifications', label: 'Notifications' },
+  { to: '/announcements', label: 'Announcements' },
   { to: '/collab-projects', label: 'Project Collaboration' },
   { to: '/communities', label: 'Communities' },
   { to: '/study-groups', label: 'Study Groups' },
@@ -35,6 +36,7 @@ const STUDENT_NAV: NavItem[] = [
 const STAFF_NAV: NavItem[] = [
   { to: '/', label: 'Institution Overview' },
   { to: '/notifications', label: 'Notifications' },
+  { to: '/announcements', label: 'Announcements' },
   { to: '/students', label: 'Students' },
   { to: '/affiliations', label: 'Affiliation Verification' },
   { to: '/institutions', label: 'Departments & Staff' },
@@ -46,6 +48,7 @@ const ADMIN_NAV: NavItem[] = [
   { to: '/', label: 'Platform Overview' },
   { to: '/admin', label: 'Platform Administration' },
   { to: '/notifications', label: 'Notifications' },
+  { to: '/announcements', label: 'Announcements' },
   { to: '/institutions', label: 'Institutions' },
   { to: '/affiliations', label: 'Affiliation Verification' },
   { to: '/students', label: 'Students' },

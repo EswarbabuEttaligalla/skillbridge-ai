@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
 import { useAuth } from './context/AuthContext';
 import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthPages';
-import DashboardPage from './pages/DashboardPage';
+import DashboardPage, { AnnouncementsPage } from './pages/DashboardPage';
 import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
 // Route-level code splitting: heavy pages (charts, editors) load on demand.
@@ -88,6 +88,7 @@ export default function App() {
         <Route path="students/:userId/public" element={<Protected roles={['student']}><PublicProfilePage /></Protected>} />
         <Route path="connections" element={<Protected roles={['student']}><ConnectionsPage /></Protected>} />
         <Route path="notifications" element={<NotificationsPage />} />
+        <Route path="announcements" element={<AnnouncementsPage />} />
         <Route path="collab-projects" element={<Protected roles={['student']}><CollabProjectsPage /></Protected>} />
         <Route path="collab-projects/:projectId" element={<Protected roles={['student']}><CollabProjectDetailPage /></Protected>} />
         <Route path="communities" element={<Protected roles={['student']}><CommunitiesPage /></Protected>} />

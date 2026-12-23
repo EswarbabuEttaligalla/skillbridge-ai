@@ -229,6 +229,14 @@ export const platform = {
     }),
   createAnnouncement: (body: { title: string; body: string; audience: string }) =>
     api('/admin/announcements', { method: 'POST', body: JSON.stringify(body) }),
+  adminAnnouncements: (params: { limit?: number; offset?: number } = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined) q.set(k, String(v)); });
+    return api<{ total: number; items: Array<{ id: string; title: string; body: string;
+      audience: string; is_active: boolean; created_at: string }> }>(`/admin/announcements?${q}`);
+  },
+  deactivateAnnouncement: (id: string) =>
+    api(`/admin/announcements/${id}`, { method: 'DELETE' }),
   adminEvents: (verificationStatus?: string) =>
     api<{ total: number; items: Array<Record<string, any>> }>(
       `/admin/events${verificationStatus ? `?verification_status=${verificationStatus}` : ''}`),

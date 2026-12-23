@@ -266,6 +266,11 @@ export const accountability = {
   }>('/ecosystem/dashboard'),
 };
 
+export interface Announcement {
+  id: string; title: string; body: string; audience: string;
+  is_active: boolean; created_at: string;
+}
+
 export const announcements = {
-  list: () => api<Array<{ id: string; title: string; body: string; audience: string; created_at: string }>>('/announcements'),
+  list: () => api<Announcement[]>('/announcements'),
 };
