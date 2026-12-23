@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     # the flow can be exercised before an email provider is wired (Phase 9).
     expose_dev_tokens: bool = False
     auth_rate_limit_per_minute: int = 30
+    ai_rate_limit_per_minute: int = 60
     # Email: "console" logs that a message would be sent (never the token);
     # a real provider plugs into app/services/email.py without auth changes.
     email_provider: str = "console"

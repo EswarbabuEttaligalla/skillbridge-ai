@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.permissions import auth_rate_limit, get_current_user, require_roles
+from app.core.permissions import ai_rate_limit, auth_rate_limit, get_current_user, require_roles
 from app.db.session import get_db
 from app.models.ecosystem import (
     Announcement,
@@ -780,7 +780,7 @@ def recommended_students(
     return [item for _, item in scored[:limit]]
 
 
-@router.get("/discover/teammates")
+@router.get("/discover/teammates", dependencies=[Depends(ai_rate_limit)])
 def discover_teammates(
     needed: str = "",
     limit: int = Query(default=10, ge=1, le=30),
@@ -1777,7 +1777,7 @@ class TagSuggestIn(BaseModel):
     body: str = Field(default="", max_length=5000)
 
 
-@router.post("/communities/suggest-tags")
+@router.post("/communities/suggest-tags", dependencies=[Depends(ai_rate_limit)])
 def suggest_post_tags(
     payload: TagSuggestIn, user: User = Depends(student_only), db: Session = Depends(get_db)
 ):
@@ -1790,7 +1790,7 @@ def suggest_post_tags(
     }
 
 
-@router.get("/community-intelligence")
+@router.get("/community-intelligence", dependencies=[Depends(ai_rate_limit)])
 def get_community_intelligence(user: User = Depends(student_only), db: Session = Depends(get_db)):
     from app.services.intelligence import community_intelligence
 

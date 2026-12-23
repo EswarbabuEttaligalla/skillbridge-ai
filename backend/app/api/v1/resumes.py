@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.permissions import require_roles
+from app.core.permissions import ai_rate_limit, require_roles
 from app.db.session import get_db
 from app.models.entities import Role, User
 from app.models.platform import EvidenceType, JobDescription, Resume, ResumeComparison
@@ -324,7 +324,7 @@ def delete_jd(jd_id: uuid.UUID, user: User = Depends(student_only), db: Session 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/resume-comparisons", status_code=status.HTTP_201_CREATED)
+@router.post("/resume-comparisons", status_code=status.HTTP_201_CREATED, dependencies=[Depends(ai_rate_limit)])
 def compare(payload: CompareIn, user: User = Depends(student_only), db: Session = Depends(get_db)):
     resume = _own_resume(db, user, payload.resume_id)
     jd = db.get(JobDescription, payload.job_description_id)

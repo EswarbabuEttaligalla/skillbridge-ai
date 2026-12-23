@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.permissions import require_roles
+from app.core.permissions import ai_rate_limit, require_roles
 from app.db.session import get_db
 from app.models.entities import Role, StudentProfile, User
 from app.models.platform import (
@@ -342,7 +342,7 @@ def answer_interview(
     return interview_out(db, interview)
 
 
-@router.get("/interviews/coach")
+@router.get("/interviews/coach", dependencies=[Depends(ai_rate_limit)])
 def interview_coach_plan(user: User = Depends(student_only), db: Session = Depends(get_db)):
     from app.services.intelligence import interview_coach
 

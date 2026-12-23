@@ -80,16 +80,16 @@ def _redis_rate_limited(key: str, limit: int, client=None) -> bool:
     return count >= limit
 
 
-def auth_rate_limit(request: Request) -> None:
+def _enforce_rate_limit(key: str, limit: int) -> None:
+    """Redis-backed when configured; in-memory fallback on Redis failure
+    (never fails open)."""
     settings = get_settings()
-    limit = settings.auth_rate_limit_per_minute
-    key = f"{request.client.host if request.client else 'unknown'}:{request.url.path}"
     if settings.rate_limit_backend.lower() == "redis":
         try:
             if _redis_rate_limited(f"ratelimit:{key}", limit):
                 raise HTTPException(
                     status.HTTP_429_TOO_MANY_REQUESTS,
-                    "Too many attempts; please wait a minute",
+                    "Too many requests; please wait a minute",
                 )
             return
         except HTTPException:
@@ -101,5 +101,21 @@ def auth_rate_limit(request: Request) -> None:
     while window and window[0] < now - 60:
         window.popleft()
     if len(window) >= limit:
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts; please wait a minute")
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many requests; please wait a minute")
     window.append(now)
+
+
+def auth_rate_limit(request: Request) -> None:
+    settings = get_settings()
+    key = f"auth:{request.client.host if request.client else 'unknown'}:{request.url.path}"
+    _enforce_rate_limit(key, settings.auth_rate_limit_per_minute)
+
+
+def ai_rate_limit(request: Request, user: User = Depends(get_current_user)) -> None:
+    """Per-user rate limit for AI/intelligence endpoints.
+
+    Keyed by user id + path, so one student's activity cannot exhaust
+    another student's allowance or touch their data.
+    """
+    settings = get_settings()
+    _enforce_rate_limit(f"ai:{user.id}:{request.url.path}", settings.ai_rate_limit_per_minute)

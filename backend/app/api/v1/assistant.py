@@ -1,11 +1,11 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.permissions import require_roles
+from app.core.permissions import ai_rate_limit, require_roles
 from app.db.session import get_db
 from app.models.entities import Role, User
 from app.models.platform import Conversation, Message
@@ -86,7 +86,7 @@ def delete_conversation(
     return None
 
 
-@router.post("/assistant/conversations/{conversation_id}/messages")
+@router.post("/assistant/conversations/{conversation_id}/messages", dependencies=[Depends(ai_rate_limit)])
 def chat(
     conversation_id: uuid.UUID,
     payload: ChatIn,
@@ -120,15 +120,23 @@ def chat(
 
 class MentorAskIn(BaseModel):
     question: str = Field(min_length=2, max_length=1000)
+    # Bounded history: at most 6 turns, each at most 1000 chars.
     history: list[str] = Field(default_factory=list, max_length=6)
 
+    @field_validator("history")
+    @classmethod
+    def _cap_history_items(cls, value: list[str]) -> list[str]:
+        if any(len(item) > 1000 for item in value):
+            raise ValueError("history items must be at most 1000 characters")
+        return value
 
-@router.get("/assistant/mentor")
+
+@router.get("/assistant/mentor", dependencies=[Depends(ai_rate_limit)])
 def mentor(user: User = Depends(student_only), db: Session = Depends(get_db)):
     """Phase 2 career mentor: provenance-labelled facts + weekly plan."""
     return mentor_plan(db, user)
 
 
-@router.post("/assistant/mentor/ask")
+@router.post("/assistant/mentor/ask", dependencies=[Depends(ai_rate_limit)])
 def mentor_ask(payload: MentorAskIn, user: User = Depends(student_only), db: Session = Depends(get_db)):
     return mentor_answer(db, user, payload.question, payload.history)

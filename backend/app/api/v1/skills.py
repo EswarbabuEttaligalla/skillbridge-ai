@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.permissions import get_current_user, require_roles
+from app.core.permissions import ai_rate_limit, get_current_user, require_roles
 from app.db.session import get_db
 from app.models.entities import Role, StudentProfile, User
 from app.models.platform import (
@@ -213,7 +213,7 @@ def _own_attempt(db: Session, user: User, attempt_id: uuid.UUID) -> AssessmentAt
     return attempt
 
 
-@router.get("/learning/adaptive")
+@router.get("/learning/adaptive", dependencies=[Depends(ai_rate_limit)])
 def adaptive(user: User = Depends(student_only), db: Session = Depends(get_db)):
     from app.services.intelligence import adaptive_learning
 
