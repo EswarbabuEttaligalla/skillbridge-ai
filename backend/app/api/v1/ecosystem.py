@@ -109,11 +109,7 @@ def is_blocked(db: Session, a: uuid.UUID, b: uuid.UUID) -> bool:
 def verified_institution_ids(db: Session, user_id: uuid.UUID) -> set[uuid.UUID]:
     """Institutions the user verifiably belongs to (staff memberships and
     join-code/approved student affiliations; never self-selected)."""
-    return {
-        m.institution_id
-        for m in svc.memberships_of(db, user_id)
-        if m.affiliation_status == "verified"
-    }
+    return {m.institution_id for m in svc.memberships_of(db, user_id) if m.affiliation_status == "verified"}
 
 
 def require_own_verified_institution(db: Session, user: User, institution_id) -> None:
@@ -1015,6 +1011,22 @@ def block(user_id: uuid.UUID, user: User = Depends(student_only), db: Session = 
     return {"blocked": True}
 
 
+@router.get("/blocks")
+def list_blocks(user: User = Depends(student_only), db: Session = Depends(get_db)):
+    """Students the caller has blocked, so the UI can offer unblock.
+
+    Only the caller's own blocks are returned; being blocked by someone
+    else is never disclosed here.
+    """
+    rows = db.execute(
+        select(Block, User)
+        .join(User, User.id == Block.blocked_id)
+        .where(Block.blocker_id == user.id)
+        .order_by(Block.created_at.desc())
+    ).all()
+    return [{"user_id": u.id, "name": u.full_name, "blocked_at": b.created_at} for b, u in rows]
+
+
 @router.delete("/blocks/{user_id}")
 def unblock(user_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
     row = db.scalar(select(Block).where(Block.blocker_id == user.id, Block.blocked_id == user_id))
@@ -1185,6 +1197,23 @@ def create_announcement(
     db.commit()
     db.refresh(a)
     return {**_announcement_out(a), "notified": len(recipients)}
+
+
+@router.get("/admin/announcements")
+def admin_list_announcements(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    admin: User = Depends(require_roles(Role.platform_admin)),
+    db: Session = Depends(get_db),
+):
+    """All announcements for platform-admin management, including
+    deactivated ones and every audience (the public list only returns
+    active items for the caller's own audience)."""
+    total = db.scalar(select(func.count()).select_from(Announcement)) or 0
+    rows = db.scalars(
+        select(Announcement).order_by(Announcement.created_at.desc()).limit(limit).offset(offset)
+    ).all()
+    return {"total": total, "items": [_announcement_out(a) for a in rows]}
 
 
 @router.delete("/admin/announcements/{announcement_id}")
@@ -2623,19 +2652,16 @@ def create_event(payload: EventIn, user: User = Depends(get_current_user), db: S
     """Listings are always user/organiser-submitted — never fabricated.
     Staff/platform listings tied to their institution are 'official';
     student submissions are labelled 'community' until verified."""
+
     # Date validation (naive datetimes are treated as UTC).
     def _aware(dt):
         return dt.replace(tzinfo=UTC) if dt and dt.tzinfo is None else dt
 
     starts_at = _aware(payload.starts_at)
     if starts_at < datetime.now(UTC) - timedelta(days=1):
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "Event start date cannot be in the past"
-        )
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Event start date cannot be in the past")
     if payload.ends_at and _aware(payload.ends_at) <= starts_at:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "Event end must be after its start"
-        )
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Event end must be after its start")
     if payload.registration_deadline and _aware(payload.registration_deadline) > starts_at:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
