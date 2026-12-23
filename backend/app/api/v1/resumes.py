@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.permissions import ai_rate_limit, require_roles
 from app.db.session import get_db
 from app.models.entities import Role, User
-from app.models.platform import EvidenceType, JobDescription, Resume, ResumeComparison
+from app.models.platform import EvidenceType, JobDescription, Resume, ResumeComparison, Skill, StudentSkill
 from app.schemas.platform import CompareIn, JobDescriptionIn
 from app.services import core as svc
 from app.services.antivirus import InfectedFileError, enforce_scan
@@ -65,6 +65,63 @@ def _own_resume(db: Session, user: User, resume_id: uuid.UUID) -> Resume:
     if not resume or resume.user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Resume not found")
     return resume
+
+
+def _resume_skill_entries(resume: Resume) -> list[dict]:
+    """Skill entries extracted from a resume (name/confidence/snippet)."""
+    entries = (resume.extraction or {}).get("skills")
+    if isinstance(entries, list) and entries:
+        return [e for e in entries if isinstance(e, dict) and e.get("skill")]
+    mentioned = (resume.analysis or {}).get("skills_mentioned") or []
+    return [{"skill": name, "confidence": 0.45} for name in mentioned]
+
+
+def _revoke_resume_evidence(db: Session, resume: Resume, *, exclude_ids: set) -> None:
+    """Revoke RESUME_MENTIONED evidence sourced from ``resume``.
+
+    If another remaining resume also evidences the skill, provenance is
+    repointed to that resume; otherwise the evidence row is deleted.
+    ``exclude_ids`` are resumes being deleted/deactivated in this operation
+    (they no longer count as backing evidence).
+    """
+    source = f"resume:{resume.id}"
+    rows = db.scalars(
+        select(StudentSkill).where(
+            StudentSkill.user_id == resume.user_id,
+            StudentSkill.evidence_type == EvidenceType.resume_mentioned,
+            StudentSkill.source_ref == source,
+        )
+    ).all()
+    if not rows:
+        return
+    others = [
+        r
+        for r in db.scalars(select(Resume).where(Resume.user_id == resume.user_id))
+        if r.id not in exclude_ids
+    ]
+    for row in rows:
+        skill = db.get(Skill, row.skill_id)
+        backing = None
+        if skill:
+            for other in others:
+                entry = next(
+                    (e for e in _resume_skill_entries(other) if e["skill"] == skill.name),
+                    None,
+                )
+                if entry:
+                    backing = (other, entry)
+                    break
+        if backing:
+            other, entry = backing
+            row.source_ref = f"resume:{other.id}"
+            row.confidence = entry.get("confidence") or row.confidence
+            row.evidence = {
+                "snippet": entry.get("evidence_snippet", ""),
+                "matched_as": entry.get("matched_as", skill.name),
+            }
+        else:
+            db.delete(row)
+    db.flush()
 
 
 def process_resume_by_id(db: Session, resume_id: str) -> str:
@@ -237,8 +294,30 @@ def download_resume(resume_id: uuid.UUID, user: User = Depends(student_only), db
 @router.post("/resumes/{resume_id}/activate")
 def activate_resume(resume_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
     resume = _own_resume(db, user, resume_id)
+    deactivated = []
     for other in db.scalars(select(Resume).where(Resume.user_id == user.id)):
+        if other.id != resume.id and other.is_active:
+            deactivated.append(other)
         other.is_active = other.id == resume.id
+    db.flush()
+    # Evidence from a deactivated resume survives only if another resume
+    # (including the newly active one) also evidences the skill.
+    for other in deactivated:
+        _revoke_resume_evidence(db, other, exclude_ids={o.id for o in deactivated})
+    for entry in _resume_skill_entries(resume):
+        record_evidence(
+            db,
+            user.id,
+            entry["skill"],
+            EvidenceType.resume_mentioned,
+            proficiency=4.0,
+            confidence=entry.get("confidence"),
+            source_ref=f"resume:{resume.id}",
+            evidence={
+                "snippet": entry.get("evidence_snippet", ""),
+                "matched_as": entry.get("matched_as", entry["skill"]),
+            },
+        )
     svc.audit(db, user.id, "resume.activate", str(resume.id))
     db.commit()
     return resume_out(resume)
@@ -256,6 +335,7 @@ def reprocess_resume(resume_id: uuid.UUID, user: User = Depends(student_only), d
 def delete_resume(resume_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)):
     resume = _own_resume(db, user, resume_id)
     delete_private(resume.storage_key)
+    _revoke_resume_evidence(db, resume, exclude_ids={resume.id})
     svc.audit(db, user.id, "resume.delete", str(resume.id))
     db.delete(resume)
     db.commit()

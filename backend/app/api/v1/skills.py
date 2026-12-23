@@ -149,7 +149,9 @@ def self_report(
     return {
         "skill": payload.skill,
         "evidence_type": "SELF_REPORTED",
-        "proficiency": payload.proficiency,
+        # Stored value: a lower re-report does not overwrite stronger
+        # existing evidence or its provenance.
+        "proficiency": row.proficiency,
         "note": "Self-reported skills are not verified; take an assessment to verify.",
     }
 

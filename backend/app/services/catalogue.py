@@ -113,8 +113,12 @@ def record_evidence(
     evidence: dict | None = None,
     confidence: float | None = None,
 ) -> StudentSkill | None:
-    """Upsert one evidence record. Assessment evidence keeps the best
-    demonstrated proficiency; other types keep the latest signal."""
+    """Upsert one evidence record.
+
+    Provenance rule: source/evidence/confidence are only overwritten when
+    the new proficiency improves on the stored one, or equals it (newer
+    signal). A weaker later signal never replaces the provenance of the
+    stronger evidence it failed to beat."""
     ensure_catalogue(db)
     skill = skill_by_name(db, skill_name)
     if not skill:
@@ -138,14 +142,12 @@ def record_evidence(
             evidence=evidence or {},
         )
         db.add(row)
-    else:
-        if evidence_type == EvidenceType.assessment_verified:
-            row.proficiency = max(row.proficiency, proficiency)
-        else:
-            row.proficiency = proficiency
+    elif proficiency >= row.proficiency:
+        row.proficiency = proficiency
         row.confidence = confidence or EVIDENCE_CONFIDENCE[evidence_type]
         row.source_ref = source_ref or row.source_ref
         row.evidence = evidence or row.evidence
+    # else: weaker signal; keep stored proficiency and its provenance.
     db.flush()
     return row
 
