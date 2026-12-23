@@ -32,6 +32,7 @@ vi.mock('../api/platform', () => ({
   platform: {
     analytics: vi.fn(async () => ({})),
     adminOverview: vi.fn(async () => ({})),
+    productAnalytics: vi.fn(async () => ({ funnel: [], feature_adoption_students: {}, activity_retention_proxy: {}, privacy_note: '' })),
     adminAnnouncements: vi.fn(async () => ({
       total: 2,
       items: [

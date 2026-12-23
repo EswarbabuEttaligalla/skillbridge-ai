@@ -39,6 +39,7 @@ vi.mock('../api/platform', () => ({
     currentRoadmap: vi.fn(async () => null),
     resumes: vi.fn(async () => []),
     interviews: vi.fn(async () => ({ interviews: [], trend: [] })),
+    attempts: vi.fn(async () => []),
   },
 }));
 
@@ -57,5 +58,9 @@ describe('student dashboard', () => {
     // No fabricated readiness or placement numbers.
     expect(screen.queryByText(/placement probability/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/readiness score/i)).not.toBeInTheDocument();
+    // Onboarding journey: profile 62% + no resume => next action is profile.
+    expect(await screen.findByText('Your career journey')).toBeInTheDocument();
+    expect(screen.getAllByText(/Gap = max\(0, Required − Verified\)/).length).toBeGreaterThan(0);
+    expect(screen.getByRole('progressbar', { name: 'Journey progress' })).toBeInTheDocument();
   });
 });

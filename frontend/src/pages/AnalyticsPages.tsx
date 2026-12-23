@@ -166,6 +166,9 @@ export function AdminPage() {
   const [newReq, setNewReq] = useState({ skill: '', proficiency: '5', preferred: false, weight: '1' });
 
   const overview = useQuery({ queryKey: ['admin-overview'], queryFn: platform.adminOverview });
+  const product = useQuery({
+    queryKey: ['admin-product-analytics'], queryFn: platform.productAnalytics, enabled: tab === 'overview',
+  });
   const requests = useQuery({
     queryKey: ['admin-college-requests', requestStatus, requestQ, requestPage],
     queryFn: () => platform.adminCollegeRequests({
@@ -249,6 +252,7 @@ export function AdminPage() {
         overview.isLoading ? <p className="text-slate-500">Loading platform overview…</p>
         : overview.error ? <Notice tone="error">Could not load the overview.</Notice>
         : (
+          <div className="space-y-5">
           <section className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
             {Object.entries(overview.data ?? {}).map(([label, value]) => (
               <div key={label} className="card">
@@ -257,6 +261,40 @@ export function AdminPage() {
               </div>
             ))}
           </section>
+          <section className="card" aria-label="Product funnel">
+            <h2 className="font-semibold">Student product funnel (aggregate only)</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Distinct students per stage from existing records. No personal data, scores or
+              third-party tracking. {product.data?.privacy_note ?? ''}
+            </p>
+            {product.isLoading && <p className="mt-3 text-slate-500">Loading funnel…</p>}
+            {product.error && <p role="alert" className="mt-3 text-sm text-red-700">Could not load product analytics.</p>}
+            {product.data && (
+              <>
+                <ol className="mt-4 space-y-2">
+                  {(product.data.funnel ?? []).map((f: any) => (
+                    <li key={f.stage} className="flex flex-wrap items-center gap-3 text-sm">
+                      <span className="w-52 capitalize">{String(f.stage).replaceAll('_', ' ')}</span>
+                      <span className="h-2.5 min-w-24 flex-1 overflow-hidden rounded-full bg-slate-100">
+                        <span className="block h-full bg-indigo-600" style={{ width: `${Math.min(100, f.percent_of_registered)}%` }} />
+                      </span>
+                      <span className="font-semibold">{f.students} ({f.percent_of_registered}%)</span>
+                    </li>
+                  ))}
+                </ol>
+                <p className="mt-4 text-sm text-slate-600">
+                  Feature adoption (students): {Object.entries(product.data.feature_adoption_students ?? {})
+                    .map(([k, v]) => `${k.replaceAll('_', ' ')} ${v}`).join(' · ')}
+                </p>
+                <p className="mt-1 text-sm text-slate-600">
+                  Activity retention proxy: {product.data.activity_retention_proxy?.active_7d} active 7d,{' '}
+                  {product.data.activity_retention_proxy?.active_30d} active 30d.{' '}
+                  {product.data.activity_retention_proxy?.note}
+                </p>
+              </>
+            )}
+          </section>
+          </div>
         )
       )}
 

@@ -31,6 +31,7 @@ vi.mock('../api/platform', () => ({
   platform: {
     analytics: vi.fn(async () => ({})),
     adminOverview: vi.fn(async () => ({})),
+    productAnalytics: vi.fn(async () => ({ funnel: [], feature_adoption_students: {}, activity_retention_proxy: {}, privacy_note: '' })),
     careers: vi.fn(async () => [{
       id: 'c1', name: 'Backend Developer', description: '', fundamentals: [],
       requirements: [{ skill: 'Python', required_proficiency: 7, is_preferred: false, weight: 1 }],

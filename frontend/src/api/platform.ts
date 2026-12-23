@@ -202,6 +202,7 @@ export const platform = {
   analytics: (departmentId?: string) =>
     api<Record<string, any>>(`/analytics/overview${departmentId ? `?department_id=${departmentId}` : ''}`),
   adminOverview: () => api<Record<string, number>>('/admin/overview'),
+  productAnalytics: () => api<Record<string, any>>('/admin/product-analytics'),
   adminUsers: (params: { search?: string; role?: string; limit?: number; offset?: number } = {}) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '') q.set(k, String(v)); });

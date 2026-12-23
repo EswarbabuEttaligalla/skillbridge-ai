@@ -13,7 +13,16 @@ from sqlalchemy.orm import Session
 
 from app.core.permissions import require_roles
 from app.db.session import get_db
-from app.models.ecosystem import EmailDelivery, Event, InstitutionRequest, Report
+from app.models.ecosystem import (
+    ActivityEntry,
+    CommunityMember,
+    DirectMessage,
+    EmailDelivery,
+    Event,
+    EventRegistration,
+    InstitutionRequest,
+    Report,
+)
 from app.models.entities import (
     AuditLog,
     Department,
@@ -26,9 +35,12 @@ from app.models.entities import (
 )
 from app.models.platform import (
     AssessmentAttempt,
+    Conversation,
     Interview,
+    Resume,
     Roadmap,
     RoadmapTask,
+    StudentProject,
     StudentSkill,
 )
 from app.services import core as svc
@@ -54,6 +66,8 @@ def csv_safe_cell(value):
     if stripped[:1] in ("=", "+", "-", "@", "|", "%"):
         return "'" + stripped
     return text
+
+
 staff_only = require_roles(Role.placement_officer, Role.college_admin, Role.platform_admin)
 
 
@@ -355,6 +369,77 @@ def admin_overview(admin: User = Depends(require_roles(Role.platform_admin)), db
             EmailDelivery,
             EmailDelivery.status == "failed",
             EmailDelivery.created_at >= datetime.now(UTC) - timedelta(days=7),
+        ),
+    }
+
+
+@router.get("/admin/product-analytics")
+def product_analytics(
+    admin: User = Depends(require_roles(Role.platform_admin)), db: Session = Depends(get_db)
+):
+    """Privacy-conscious product funnel: aggregate distinct-student counts only.
+
+    Derived from existing records; no names, emails, scores or content, and no
+    third-party tracking. Percentages use registered students as denominator.
+    Retention proxy = students with an accountability activity entry in window
+    (labelled as such; it is not a login metric).
+    """
+    students = db.scalar(select(func.count()).select_from(User).where(User.role == Role.student)) or 0
+
+    def distinct_users(model, column, *conditions):
+        stmt = select(func.count(func.distinct(column))).select_from(model)
+        for c in conditions:
+            stmt = stmt.where(c)
+        return db.scalar(stmt) or 0
+
+    def pct(n):
+        return round(100 * n / students, 1) if students else 0.0
+
+    profiles = db.scalars(select(StudentProfile)).all()
+    profile_done = sum(
+        1 for pr in profiles if pr.primary_target_role and pr.graduation_year and pr.weekly_study_hours
+    )
+    funnel = [
+        ("registered", students),
+        ("profile_core_complete", profile_done),
+        ("resume_uploaded", distinct_users(Resume, Resume.user_id)),
+        ("career_selected", sum(1 for pr in profiles if pr.primary_target_role)),
+        (
+            "assessment_completed",
+            distinct_users(
+                AssessmentAttempt, AssessmentAttempt.user_id, AssessmentAttempt.status == "completed"
+            ),
+        ),
+        ("roadmap_created", distinct_users(Roadmap, Roadmap.user_id)),
+        (
+            "interview_completed",
+            distinct_users(Interview, Interview.user_id, Interview.status == "completed"),
+        ),
+    ]
+    now = datetime.now(UTC)
+    adoption = {
+        "communities_joined": distinct_users(CommunityMember, CommunityMember.user_id),
+        "events_registered": distinct_users(EventRegistration, EventRegistration.user_id),
+        "messages_sent": distinct_users(DirectMessage, DirectMessage.sender_id),
+        "assistant_used": distinct_users(Conversation, Conversation.user_id),
+        "projects_saved": distinct_users(StudentProject, StudentProject.user_id),
+    }
+    return {
+        "students_registered": students,
+        "funnel": [{"stage": k, "students": v, "percent_of_registered": pct(v)} for k, v in funnel],
+        "feature_adoption_students": adoption,
+        "activity_retention_proxy": {
+            "active_7d": distinct_users(
+                ActivityEntry, ActivityEntry.user_id, ActivityEntry.activity_date >= now - timedelta(days=7)
+            ),
+            "active_30d": distinct_users(
+                ActivityEntry, ActivityEntry.user_id, ActivityEntry.activity_date >= now - timedelta(days=30)
+            ),
+            "note": "Accountability activity entries only; not logins or page views.",
+        },
+        "privacy_note": (
+            "Aggregate counts only. No personal data, scores, or content; "
+            "no third-party analytics."
         ),
     }
 

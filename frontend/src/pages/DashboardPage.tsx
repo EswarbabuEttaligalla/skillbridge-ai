@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { displayName, firstName } from '../utils/displayName';
 import { CollegePicker, EcosystemDashboardWidgets } from './EcosystemPages';
 import { announcements, eco, type College } from '../api/ecosystem';
+import { journeyPercent, journeySteps, nextJourneyStep } from '../utils/onboarding';
 
 
 function CompletenessRing({ value }: { value: number }) {
@@ -38,6 +39,7 @@ function StudentDashboard() {
   const { data: resumes } = useQuery({ queryKey: ['resumes'], queryFn: platform.resumes });
   const { data: interviewData } = useQuery({ queryKey: ['interviews'], queryFn: platform.interviews });
   const { data: anns } = useQuery({ queryKey: ['announcements'], queryFn: announcements.list });
+  const { data: attempts } = useQuery({ queryKey: ['attempts'], queryFn: platform.attempts });
   if (isLoading) return <p className="text-slate-500">Loading your dashboard…</p>;
   if (error || !profile) return <p role="alert" className="card text-red-700">Could not load your profile. Please refresh.</p>;
 
@@ -67,6 +69,14 @@ function StudentDashboard() {
         </Link>
       )}
 
+      <JourneyChecklist steps={journeySteps({
+        profileCompleteness: profile.profile_completeness,
+        hasTargetRole: Boolean(profile.primary_target_role),
+        hasResume: Boolean(resumes?.length),
+        completedAssessments: (attempts ?? []).filter((a) => a.status === 'completed').length,
+        hasRoadmap: Boolean(roadmap),
+        completedInterviews: interviewData?.trend.length ?? 0,
+      })} />
       <section className="grid gap-5 lg:grid-cols-3">
         <div className="card flex items-center gap-5">
           <CompletenessRing value={profile.profile_completeness} />
@@ -140,6 +150,52 @@ function StudentDashboard() {
         )}
       </section>
     </div>
+  );
+}
+
+function JourneyChecklist({ steps }: { steps: ReturnType<typeof journeySteps> }) {
+  const next = nextJourneyStep(steps);
+  const pct = journeyPercent(steps);
+  return (
+    <section className="card" aria-label="Your career journey">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-semibold">Your career journey</h2>
+        <p className="text-sm text-slate-500">{steps.filter((s) => s.done).length} of {steps.length} steps done</p>
+      </div>
+      <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-slate-100" role="progressbar"
+        aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Journey progress">
+        <div className="h-full rounded-full bg-indigo-600 transition-all" style={{ width: `${pct}%` }} />
+      </div>
+      <p className="mt-3 text-sm text-slate-600">
+        How SkillBridge works: complete your profile, add resume evidence, pick a career, then verify
+        skills through assessments. <strong>Verified</strong> means assessment-proven; resume-mentioned
+        and self-reported skills are useful evidence but are never counted as verified.
+        Gap = max(0, Required − Verified).
+      </p>
+      <ol className="mt-4 space-y-2">
+        {steps.map((step, idx) => (
+          <li key={step.id} className={`flex flex-wrap items-center gap-3 rounded-xl border px-3 py-2.5 ${
+            next?.id === step.id ? 'border-indigo-200 bg-indigo-50/60' : 'border-slate-100'}`}>
+            <span aria-hidden="true" className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+              step.done ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+              {step.done ? '✓' : idx + 1}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">{step.title}{step.done ? ' — done' : ''}</span>
+              <span className="block text-xs text-slate-500">{step.description}</span>
+            </span>
+            <Link to={step.to} className={next?.id === step.id ? 'btn-primary !py-1.5' : 'btn-secondary !py-1.5'}>
+              {step.done ? 'Review' : step.cta}
+            </Link>
+          </li>
+        ))}
+      </ol>
+      {next ? (
+        <p className="mt-3 text-sm"><strong>Next action:</strong> {next.title.toLowerCase()} — {next.description}</p>
+      ) : (
+        <p className="mt-3 text-sm text-slate-600">Journey complete. Keep the cycle going: learn, practise, reassess to raise verified proficiency.</p>
+      )}
+    </section>
   );
 }
 

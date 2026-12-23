@@ -5,33 +5,33 @@ import { accountService } from '../api/services';
 import type { Role } from '../types';
 import { displayName } from '../utils/displayName';
 
-interface NavItem { to: string; label: string; phase?: string }
+interface NavItem { to: string; label: string; phase?: string; group?: string }
 
 const STUDENT_NAV: NavItem[] = [
-  { to: '/', label: 'Dashboard' },
-  { to: '/profile', label: 'My Profile' },
-  { to: '/colleges', label: 'Colleges' },
-  { to: '/discover', label: 'Discover Students' },
-  { to: '/connections', label: 'My Network' },
-  { to: '/notifications', label: 'Notifications' },
-  { to: '/announcements', label: 'Announcements' },
-  { to: '/collab-projects', label: 'Project Collaboration' },
-  { to: '/communities', label: 'Communities' },
-  { to: '/bookmarks', label: 'Saved Posts' },
-  { to: '/study-groups', label: 'Study Groups' },
-  { to: '/events', label: 'Events & Opportunities' },
-  { to: '/messages', label: 'Messages' },
-  { to: '/accountability', label: 'Accountability' },
-  { to: '/resume', label: 'Resume Intelligence' },
-  { to: '/skills', label: 'My Skills' },
-  { to: '/careers', label: 'Career Explorer' },
-  { to: '/skill-gap', label: 'Skill Gap Analysis' },
-  { to: '/assessments', label: 'Assessments' },
-  { to: '/roadmap', label: 'Learning Roadmap' },
-  { to: '/interviews', label: 'Interview Practice' },
-  { to: '/projects', label: 'Project Recommendations' },
-  { to: '/assistant', label: 'AI Career Assistant' },
-  { to: '/settings', label: 'Settings' },
+  { to: '/', label: 'Dashboard', group: 'Start here' },
+  { to: '/profile', label: 'My Profile', group: 'Start here' },
+  { to: '/resume', label: 'Resume Intelligence', group: 'Career journey' },
+  { to: '/careers', label: 'Career Explorer', group: 'Career journey' },
+  { to: '/assessments', label: 'Assessments', group: 'Career journey' },
+  { to: '/skill-gap', label: 'Skill Gap Analysis', group: 'Career journey' },
+  { to: '/skills', label: 'My Skills', group: 'Career journey' },
+  { to: '/roadmap', label: 'Learning Roadmap', group: 'Career journey' },
+  { to: '/interviews', label: 'Interview Practice', group: 'Career journey' },
+  { to: '/projects', label: 'Project Recommendations', group: 'Career journey' },
+  { to: '/assistant', label: 'AI Career Assistant', group: 'Career journey' },
+  { to: '/colleges', label: 'Colleges', group: 'Community' },
+  { to: '/discover', label: 'Discover Students', group: 'Community' },
+  { to: '/connections', label: 'My Network', group: 'Community' },
+  { to: '/communities', label: 'Communities', group: 'Community' },
+  { to: '/collab-projects', label: 'Project Collaboration', group: 'Community' },
+  { to: '/study-groups', label: 'Study Groups', group: 'Community' },
+  { to: '/events', label: 'Events & Opportunities', group: 'Community' },
+  { to: '/messages', label: 'Messages', group: 'Community' },
+  { to: '/accountability', label: 'Accountability', group: 'Community' },
+  { to: '/bookmarks', label: 'Saved Posts', group: 'Community' },
+  { to: '/notifications', label: 'Notifications', group: 'Account' },
+  { to: '/announcements', label: 'Announcements', group: 'Account' },
+  { to: '/settings', label: 'Settings', group: 'Account' },
 ];
 
 const STAFF_NAV: NavItem[] = [
@@ -84,7 +84,11 @@ export function Logo({ compact = false }: { compact?: boolean }) {
 function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => void }) {
   return (
     <nav className="space-y-1" aria-label="Primary">
-      {items.map((item) => (
+      {items.map((item, idx) => (
+        <div key={item.to}>
+        {item.group && item.group !== items[idx - 1]?.group && (
+          <p className="px-3.5 pb-1 pt-4 text-[11px] font-bold uppercase tracking-wide text-slate-400">{item.group}</p>
+        )}
         <NavLink key={item.to} to={item.to} end={item.to === '/'} onClick={onNavigate}
           className={({ isActive }) =>
             `flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
@@ -96,6 +100,7 @@ function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => v
             </span>
           )}
         </NavLink>
+        </div>
       ))}
     </nav>
   );
