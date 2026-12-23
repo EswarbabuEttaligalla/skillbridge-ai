@@ -12,7 +12,8 @@ from app.core.config import get_settings  # noqa: E402
 from app.db.session import Base  # noqa: E402
 
 config = context.config
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+# Escape % for configparser interpolation (URLs may contain %XX escapes).
+config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
