@@ -571,3 +571,33 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
 - Verification: backend 122 passed (937.84s), frontend 19 Vitest
   passed, TypeScript clean, production build passed. Not deployed;
   Render/Vercel settings, secrets and production data unchanged.
+
+## Fix Phase 1 — backend hardening (23 Dec 2026, base 40ee562, head fa59b9f)
+- 13 commits: stored-XSS URL validation + CSP (`82b9daf`), staff-creation/
+  assign restrictions + session revocation (`d011b68`), forced temporary-
+  password change (`dbb9e5f`, migration `f1a2b001`), assessment served-
+  question binding/retake limit/scoring parity (`b7ac1dd`, `f1a2b002`),
+  evidence provenance (`d757c74`), CSV escaping (`a5ac602`), interview
+  word-boundary synonyms (`5442335`), adaptive scale separation (`2206594`),
+  `latest_interview_percent` rename (`ed654c1`), block/institution scoping
+  (`7e21b63`), migration drift (`505ab45`, `f1a2b003`), safe compose
+  defaults (`2743055`), per-account login throttle (`01dc786`).
+- Verification: backend 165 passed (122 + 43), frontend 19 passed,
+  typecheck/build clean, migrations upgrade/check/downgrade/upgrade clean
+  on SQLite. Detail: `docs/FIX_PHASE1_REPORT.md`. Not deployed.
+
+## Fix Phase 2 — frontend wiring + docs (23 Dec 2026, base fa59b9f)
+- `959b04a` API list endpoints: `GET /blocks`, `GET /admin/announcements`.
+- `a49f13d` staff affiliation verification queue (HIGH: backend-only before).
+- `a358d10` announcements admin list/deactivate + view-all + staff dashboard.
+- `5e5251c` college-request detail view + pagination.
+- `a157d1a` unblock, saved posts, post/comment removal, study-group
+  invite/accept-invite.
+- `b759cd6` assign existing staff, department edit, career-requirements edit.
+- `ebeae68` real 404 page.
+- Docs refreshed (README/API/DEPLOYMENT/TESTING/.env.example), versions
+  0.9.0, `docs/FINAL_FULL_PROJECT_AUDIT.md` (77% completion, verdict READY
+  WITH LIMITATIONS).
+- Verification: backend 167 passed (1345s), Ruff check clean; frontend 30 passed,
+  typecheck + production build clean. Not deployed; deployment + migrations
+  + prod smoke tests require Eswar's approval.

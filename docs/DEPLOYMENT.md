@@ -1,13 +1,16 @@
 # SkillBridge AI — Deployment Guide
 
-> Status: deployment configuration is prepared and migration/build verified locally.
-> No production deployment has been performed or verified from this environment
-> (no Docker/PostgreSQL/Redis available here). Do not claim otherwise.
+> Status: an earlier build is live on free tiers — Vercel frontend, Render backend
+> (Docker), Neon PostgreSQL, Supabase private resume bucket, Upstash Redis, Brevo SMTP.
+> Fix Phase 1–2 changes (incl. migrations `f1a2b001`–`f1a2b003`) are committed locally
+> and NOT yet deployed; deploying them needs the owner's approval (migrations first,
+> then backend, then frontend). See `docs/FINAL_FULL_PROJECT_AUDIT.md`.
 
 ## Architecture in production
 - Frontend: static Vite build (Vercel, or the included nginx Docker image).
 - Backend: Dockerised FastAPI (Uvicorn) behind HTTPS.
-- Worker: Celery worker (same image) for resume processing; Redis broker.
+- Worker: Celery worker (same image) for resume processing; Redis broker. The free-tier
+  production deployment runs NO worker — resume processing is synchronous in-request.
 - Database: managed PostgreSQL (pgvector image in Compose for future dense embeddings).
 - Storage: private volume locally; swap `app/services/storage.py` for S3-compatible
   storage with the same interface for multi-instance deployments.
@@ -27,14 +30,16 @@ then Uvicorn), `worker` (Celery), `frontend` (nginx serving the SPA and proxying
 ## Environment variables
 Backend: `ENVIRONMENT=production`, `DATABASE_URL=postgresql+psycopg://…`, `JWT_SECRET`,
 `CORS_ORIGINS`, `COOKIE_SECURE=true`, `EXPOSE_DEV_TOKENS=false`, `CELERY_ENABLED=true`,
-`REDIS_URL`, `STORAGE_DIR`, optional `OPENAI_API_KEY`/`OPENAI_MODEL`,
-`EMAIL_PROVIDER`/`EMAIL_FROM`, `FRONTEND_URL`, `MAX_RESUME_MB`.
+`REDIS_URL`, `STORAGE_DIR`, `EMAIL_PROVIDER`/`EMAIL_FROM` (+ `SMTP_*` when
+`EMAIL_PROVIDER=smtp`), `FRONTEND_URL`, `MAX_RESUME_MB`, `SANDBOX_MODE=disabled`.
+AI is zero-cost/local only — there is no OpenAI (or any paid AI) configuration.
 Production startup fails fast on unsafe defaults (dev secret, SQLite, insecure cookies,
 dev-token exposure). Frontend: `VITE_API_URL` (build-time).
 
 ## Managed hosting notes
 - Vercel: set root directory `frontend`, build `npm run build`, output `dist`,
-  `VITE_API_URL=https://api.your-domain/api/v1`; add SPA rewrite to `index.html`.
+  `VITE_API_URL=/api/v1` with `frontend/vercel.json` rewriting `/api/*` to the Render
+  backend (current production setup; also carries CSP/security headers).
 - Backend host (Render/Railway/Fly/VM): run migrations on release, then Uvicorn;
   run the Celery worker as a separate process with the same environment.
 - Backups: enable managed PostgreSQL automated backups + PITR; back up resume storage

@@ -1,6 +1,6 @@
 # SkillBridge AI — Testing Guide
 
-## Backend (22 Phase 1 + 3 platform journey tests at last full run; see PROGRESS.md)
+## Backend (167 tests at Fix Phase 2; see docs/FINAL_FULL_PROJECT_AUDIT.md for run history)
 ```bash
 cd backend
 .venv/bin/pip install -r requirements-dev.txt
@@ -12,7 +12,10 @@ Coverage areas: auth flows, RBAC/tenant isolation, profile validation, resume
 upload/analysis/JD comparison (real generated PDF + DOCX), adaptive assessment with
 sandboxed coding/SQL evaluation, skill-gap formula, roadmap generation/progress,
 interview rubric scoring, project recommendations/evidence, RAG assistant citations,
-college analytics CSV/PDF with tenant isolation, platform admin.
+college analytics CSV/PDF with tenant isolation, platform admin, ecosystem
+(colleges/affiliations/communities/study groups/blocks/announcements), zero-cost AI
+engines with adversarial scoring/privacy cases, and Fix Phase 1–2 regression suites
+(`test_fixphase1_*.py`, `test_fixphase2_*.py`).
 
 ## Frontend
 ```bash
@@ -33,6 +36,8 @@ Production uses the same migrations against PostgreSQL via `DATABASE_URL`.
 
 ## AI testing policy
 Automated tests use the deterministic local engines (extraction, rubric, TF-IDF
-retrieval) — no network, no keys, reproducible. Live OpenAI integration is exercised
-only when `OPENAI_API_KEY` is configured; it has not been live-tested in this
-environment and must be verified with real credentials before relying on it.
+retrieval) — no network, no keys, reproducible. There is no external AI integration:
+all AI features run on `local-deterministic-nlp` / `local-semantic-tfidf` engines, so
+nothing needs live provider verification. Production-only behaviours (SMTP delivery,
+cold starts, responsive layout, browser console) are NOT covered by these suites —
+see the NOT TESTED rows in `docs/FINAL_FULL_PROJECT_AUDIT.md`.

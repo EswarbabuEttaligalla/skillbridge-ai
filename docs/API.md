@@ -1,4 +1,4 @@
-# SkillBridge AI — API (Phase 1, refined)
+# SkillBridge AI — API (v0.9.0)
 
 Base: `/api/v1`. Interactive docs at `/docs` in development only (disabled in production).
 Auth: `Authorization: Bearer <access JWT>` (15 min); refresh via httpOnly cookie
@@ -93,4 +93,39 @@ development does not deliver mail. Dev tokens appear in responses only when
 - `GET /analytics/overview?institution_id&department_id&days`,
   `GET /analytics/report.csv`, `GET /analytics/report.pdf` — tenant-scoped.
 - `GET /admin/overview`, `GET /admin/users`, `GET /admin/audit-logs`,
-  `GET /admin/configuration` (platform admin; no secrets returned).
+  `GET /admin/configuration`, `GET /admin/system` (platform admin; no secrets returned).
+- `PATCH /admin/users/{id}/status` — suspend/reactivate (reason required to suspend).
+
+## Ecosystem (students unless noted)
+- Colleges: `GET /colleges`, `GET /colleges/{id}`, `POST /colleges/{id}/select`
+  (affiliation `selected`, never auto-verified), `POST /colleges/me/request-verification`,
+  `GET /colleges/{id}/affiliation-requests` + `POST .../{membership_id}/decide`
+  (college admin/placement officer of that college, or platform admin; rejection reason
+  required), `POST /college-requests`, `GET /college-requests/mine`,
+  `GET /admin/college-requests?status&q&limit&offset` +
+  `POST /admin/college-requests/{id}/decide` (platform admin).
+- Discovery/social: `GET /discover/students|recommended|teammates`,
+  `GET /students/{id}/public-profile`, `POST/DELETE /connections[/{id}]`,
+  `POST /connections/{id}/respond`, `POST/DELETE /follows/{id}`,
+  `POST/DELETE /blocks/{id}`, `GET /blocks` (own blocks only, for unblock),
+  `POST /reports`, `GET /admin/reports`, `POST /admin/reports/{id}/decide`.
+- Announcements/notifications: `GET /announcements` (active, own audience),
+  `POST /admin/announcements`, `GET /admin/announcements?limit&offset` (all audiences,
+  incl. deactivated), `DELETE /admin/announcements/{id}` (deactivate),
+  `GET /notifications`, `POST /notifications/read-all|{id}/read`,
+  `GET/PUT /notifications/preferences`.
+- Collaboration: `/collab-projects` CRUD + apply/respond/tasks/updates/team-recommendations.
+- Communities: `/communities` list/create/detail/join/leave, `GET/POST
+  /communities/{id}/posts`, `GET /posts/{id}`, `POST /posts/{id}/comments|upvote|bookmark`,
+  `GET /bookmarks`, `DELETE /posts/{id}` and `DELETE /comments/{id}` (author, community
+  admin/moderator, or platform admin), `POST /communities/suggest-tags`,
+  `GET /community-intelligence`.
+- Study groups: `/study-groups` list/create/detail/join/leave,
+  `POST /study-groups/{id}/invite` (connections only), `POST .../accept-invite`
+  (required for private groups), checkins/sessions, `GET /peer-partners`.
+- Events: `/events` list/create/detail/register/save, `POST /events/{id}/verify`,
+  `GET/DELETE /admin/events[/{id}]`.
+- Messaging/accountability: `GET /messages/conversations`, `GET/POST /messages/{user_id}`
+  (limit/offset), `/accountability/goals|activity|summary`, `GET /ecosystem/dashboard`.
+- Staff assignment: `POST /institutions/{id}/staff/assign` (existing account by email;
+  college-admin assignment/reassignment is platform-admin only; sessions revoked).

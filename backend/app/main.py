@@ -31,7 +31,7 @@ _is_production = settings.environment == "production"
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.2.0-phase1-refined",
+    version="0.9.0",
     docs_url=None if _is_production else "/docs",
     redoc_url=None if _is_production else "/redoc",
     openapi_url=None if _is_production else "/openapi.json",
