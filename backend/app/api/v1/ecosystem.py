@@ -1381,6 +1381,22 @@ def list_collab_projects(
     return out
 
 
+@router.get(
+    "/collab-projects/{project_id}/team-recommendations",
+    dependencies=[Depends(ai_rate_limit)],
+)
+def collab_team_recommendations(
+    project_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)
+):
+    """Complementary teammate recommendations for the project owner only."""
+    from app.services.intelligence import project_team_recommendations
+
+    result = project_team_recommendations(db, user, project_id)
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    return result
+
+
 @router.get("/collab-projects/{project_id}")
 def collab_project_detail(
     project_id: uuid.UUID, user: User = Depends(student_only), db: Session = Depends(get_db)

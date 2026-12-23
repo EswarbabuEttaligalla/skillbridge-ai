@@ -101,6 +101,8 @@ export const collab = {
   list: (params: Record<string, string | undefined>) =>
     api<CollabProject[]>(`/collab-projects${qs(params)}`),
   get: (id: string) => api<CollabProject>(`/collab-projects/${id}`),
+  teamRecommendations: (id: string) =>
+    api<Record<string, any>>(`/collab-projects/${id}/team-recommendations`),
   create: (body: Record<string, unknown>) =>
     api<CollabProject>('/collab-projects', { method: 'POST', body: JSON.stringify(body) }),
   patch: (id: string, body: Record<string, unknown>) =>

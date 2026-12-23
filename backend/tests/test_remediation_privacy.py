@@ -88,3 +88,25 @@ def test_answerers_respect_visibility_block_and_active(client):
     assert "SkillHidden" not in names, "skills-visibility off must hide verified skills"
     assert "BlockedAns" not in names
     assert "Inactive" not in names
+
+
+def test_team_recommendations_owner_only(client):
+    owner = auth_headers(register_student(client, email="owner@example.com"))
+    other = auth_headers(register_student(client, email="other@example.com"))
+    created = client.post(
+        "/api/v1/collab-projects",
+        json={
+            "title": "AI study app",
+            "description": "Build a study planner with backend APIs",
+            "technologies": ["Python"],
+            "required_skills": ["Python", "SQL"],
+            "roles_needed": ["Backend developer"],
+        },
+        headers=owner,
+    )
+    assert created.status_code == 201, created.text
+    pid = created.json()["id"]
+    res = client.get(f"/api/v1/collab-projects/{pid}/team-recommendations", headers=owner)
+    assert res.status_code == 200, res.text
+    assert res.json()["project"]["id"] == pid
+    assert client.get(f"/api/v1/collab-projects/{pid}/team-recommendations", headers=other).status_code == 404

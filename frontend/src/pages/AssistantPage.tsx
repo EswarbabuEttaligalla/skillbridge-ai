@@ -16,6 +16,18 @@ export default function AssistantPage() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [mentorQuestion, setMentorQuestion] = useState('');
+  const [mentorHistory, setMentorHistory] = useState<string[]>([]);
+  const [mentorAnswer, setMentorAnswer] = useState<any>(null);
+  const askMentor = useMutation({
+    mutationFn: (question: string) => platform.mentorAsk(question, mentorHistory),
+    onSuccess: (result, question) => {
+      setMentorAnswer(result);
+      setMentorHistory((h) => [...h, question].slice(-6));
+      setMentorQuestion('');
+    },
+    onError: (e) => setNotice(e instanceof Error ? e.message : 'Mentor unavailable'),
+  });
 
   const { data: mentor, isLoading: mentorLoading, isError: mentorError } = useQuery({
     queryKey: ['mentor'], queryFn: platform.mentor,
@@ -68,6 +80,32 @@ export default function AssistantPage() {
             {(mentor.project_recommendations ?? []).length > 0 && (
               <p>Recommended projects: {mentor.project_recommendations.map((r: any) => r.title).join(', ')}</p>
             )}
+          </div>
+        )}
+        <form className="mt-4 flex flex-wrap gap-3 border-t border-slate-100 pt-4"
+          onSubmit={(e) => { e.preventDefault(); if (mentorQuestion.trim().length >= 2) askMentor.mutate(mentorQuestion.trim()); }}>
+          <label className="sr-only" htmlFor="mentor-question">Ask your career mentor</label>
+          <input id="mentor-question" className="input min-w-[240px] flex-1"
+            placeholder="Ask your mentor: what are my gaps, projects, weekly plan…"
+            value={mentorQuestion} onChange={(e) => setMentorQuestion(e.target.value)} />
+          <button className="btn-primary" disabled={askMentor.isPending || mentorQuestion.trim().length < 2}>
+            {askMentor.isPending ? 'Asking…' : 'Ask mentor'}</button>
+        </form>
+        {askMentor.isError && <p className="mt-2 text-sm text-red-600" role="alert">Mentor could not answer right now. Please retry.</p>}
+        {mentorAnswer && (
+          <div className="mt-3 rounded-2xl bg-slate-50 px-4 py-3 text-sm" aria-live="polite">
+            <p className="whitespace-pre-wrap">{mentorAnswer.answer}</p>
+            {(mentorAnswer.citations ?? []).length > 0 && (
+              <footer className="mt-3 border-t border-slate-200 pt-2 text-xs text-slate-500">
+                <p className="font-semibold">Sources</p>
+                <ul className="mt-1 space-y-0.5">
+                  {mentorAnswer.citations.map((c: any) => (
+                    <li key={c.index}>[{c.index}] {c.title}{c.personal ? ' (your record)' : ' (catalogue)'}</li>
+                  ))}
+                </ul>
+              </footer>
+            )}
+            {mentorAnswer.note && <p className="mt-2 text-xs text-slate-500">{mentorAnswer.note}</p>}
           </div>
         )}
       </section>

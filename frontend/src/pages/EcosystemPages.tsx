@@ -709,6 +709,10 @@ export function CollabProjectDetailPage() {
     queryKey: ['collab-apps', projectId], queryFn: () => collab.applications(projectId),
     enabled: !!p?.is_owner,
   });
+  const { data: teamRecs, isLoading: teamLoading, isError: teamError } = useQuery({
+    queryKey: ['collab-team-recs', projectId], queryFn: () => collab.teamRecommendations(projectId),
+    enabled: !!p?.is_owner,
+  });
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['collab', projectId] });
     queryClient.invalidateQueries({ queryKey: ['collab-apps', projectId] });
@@ -769,6 +773,23 @@ export function CollabProjectDetailPage() {
                 onClick={() => act(() => collab.apply(p.id, role, message), 'Application sent.')}>Apply</button>
             </>
           )}
+        </section>
+      )}
+      {p.is_owner && (
+        <section className="card space-y-3" aria-label="Recommended teammates">
+          <h2 className="font-semibold">Recommended teammates</h2>
+          <p className="text-xs text-slate-500">Complementary verified skills for this project · engine: local-deterministic-nlp · public profiles only, blocks respected.</p>
+          {teamLoading && <p className="text-sm text-slate-500">Finding complementary teammates…</p>}
+          {teamError && <p className="text-sm text-red-600" role="alert">Team recommendations unavailable right now.</p>}
+          {teamRecs && !(teamRecs.teammates ?? []).length && (
+            <p className="text-sm text-slate-500">No complementary public profiles found yet.</p>)}
+          {(teamRecs?.teammates ?? []).map((t: any) => (
+            <div key={t.user_id} className="border-b border-slate-100 pb-2 text-sm">
+              <Link className="font-medium text-indigo-600" to={`/students/${t.user_id}/public`}>{t.name}</Link>
+              {t.college ? ` · ${t.college}` : ''}
+              {(t.reasons ?? []).map((r: string) => <p key={r} className="text-slate-500">{r}</p>)}
+            </div>
+          ))}
         </section>
       )}
       {p.is_owner && applications && (
@@ -845,7 +866,7 @@ export function CommunitiesPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ['communities', q], queryFn: () => communities.list(q) });
-  const { data: intel } = useQuery({ queryKey: ['community-intelligence'], queryFn: communities.intelligence });
+  const { data: intel, isLoading: intelLoading, isError: intelError } = useQuery({ queryKey: ['community-intelligence'], queryFn: communities.intelligence });
   const act = async (fn: () => Promise<unknown>, done: string) => {
     try { await fn(); setNotice(done); queryClient.invalidateQueries({ queryKey: ['communities'] }); }
     catch (e) { setNotice(e instanceof Error ? e.message : 'Action failed'); }
@@ -869,6 +890,8 @@ export function CommunitiesPage() {
             Create</button>
         </section>
       )}
+      {intelLoading && <p className="text-sm text-slate-500">Loading recommendations for you…</p>}
+      {intelError && <p className="text-sm text-red-600" role="alert">Recommendations unavailable right now.</p>}
       {intel && (
         <section className="card space-y-2" aria-label="Community intelligence">
           <h2 className="font-semibold">For you</h2>
@@ -882,6 +905,32 @@ export function CommunitiesPage() {
           {(intel.upcoming_events ?? []).slice(0, 3).map((e: any) => (
             <p key={e.id} className="text-sm">Event: {e.title} ({e.verification_status})</p>
           ))}
+          {(intel.knowledgeable_answerers ?? []).length > 0 && (
+            <div>
+              <h3 className="text-sm font-semibold">Students who may answer open questions</h3>
+              {(intel.knowledgeable_answerers ?? []).map((a: any) => (
+                <p key={a.user_id} className="text-sm">
+                  <Link className="font-medium text-indigo-600" to={`/students/${a.user_id}/public`}>{a.name}</Link>
+                  {' — '}{a.reason}</p>
+              ))}
+            </div>
+          )}
+          {(intel.project_opportunities ?? []).length > 0 && (
+            <div>
+              <h3 className="text-sm font-semibold">Project opportunities for you</h3>
+              {(intel.project_opportunities ?? []).map((pr: any) => (
+                <p key={pr.id} className="text-sm">
+                  <Link className="font-medium text-indigo-600" to={`/collab-projects/${pr.id}`}>{pr.title}</Link>
+                  {' — '}{pr.reason}
+                  {(pr.you_can_contribute ?? []).length ? ` You can contribute: ${pr.you_can_contribute.join(', ')}.` : ''}
+                  {(pr.gap_skills ?? []).length ? ` Practises your gaps: ${pr.gap_skills.join(', ')}.` : ''}</p>
+              ))}
+            </div>
+          )}
+          {!(intel.unanswered_questions ?? []).length && !(intel.relevant_communities ?? []).length
+            && !(intel.knowledgeable_answerers ?? []).length && !(intel.project_opportunities ?? []).length && (
+            <p className="text-sm text-slate-500">No personalised community recommendations yet — join a community or set your target role.</p>
+          )}
         </section>
       )}
       <input className="input max-w-xl" placeholder="Search communities" aria-label="Search communities"
@@ -943,6 +992,8 @@ export function CommunityDetailPage() {
   const [q, setQ] = useState('');
   const [form, setForm] = useState({ kind: 'post', title: '', body: '', tags: '' });
   const [notice, setNotice] = useState<string | null>(null);
+  const [tagHelp, setTagHelp] = useState<any>(null);
+  const [tagHelpState, setTagHelpState] = useState<'idle' | 'loading' | 'error'>('idle');
   const { data: c } = useQuery({ queryKey: ['community', communityId], queryFn: () => communities.get(communityId) });
   const { data: posts, isLoading } = useQuery({
     queryKey: ['community-posts', communityId, sort, q],
@@ -973,6 +1024,44 @@ export function CommunityDetailPage() {
             aria-label="Post body" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
           <input className="input" placeholder="Tags (comma separated)" aria-label="Tags"
             value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} />
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn-secondary !py-1.5"
+              disabled={tagHelpState === 'loading' || form.title.trim().length < 3}
+              onClick={async () => {
+                setTagHelpState('loading');
+                try { setTagHelp(await communities.suggestTags(form.title, form.body)); setTagHelpState('idle'); }
+                catch { setTagHelpState('error'); }
+              }}>
+              {tagHelpState === 'loading' ? 'Suggesting…' : 'Suggest tags & check duplicates'}</button>
+            <span className="text-xs text-slate-500">Engine: local-deterministic-nlp</span>
+          </div>
+          {tagHelpState === 'error' && <p className="text-sm text-red-600" role="alert">Tag suggestions unavailable right now.</p>}
+          {tagHelp && (
+            <div className="space-y-2 text-sm" aria-live="polite">
+              {(tagHelp.suggested_tags ?? []).length ? (
+                <p>Suggested tags:{' '}
+                  {tagHelp.suggested_tags.map((t: string) => (
+                    <button key={t} type="button"
+                      className="mr-1 rounded-full border border-slate-300 px-2.5 py-0.5 text-xs hover:border-indigo-400"
+                      onClick={() => setForm((f) => ({
+                        ...f,
+                        tags: [...new Set([...f.tags.split(',').map((x) => x.trim()).filter(Boolean), t])].join(', '),
+                      }))}>+ {t}</button>
+                  ))}</p>
+              ) : <p className="text-slate-500">No tag suggestions for this text yet.</p>}
+              {(tagHelp.possible_duplicates ?? []).length > 0 && (
+                <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">
+                  <p className="font-semibold">Possible duplicates — check before posting:</p>
+                  <ul className="list-disc pl-5">
+                    {tagHelp.possible_duplicates.map((d: any) => (
+                      <li key={d.id}><Link className="underline" to={`/posts/${d.id}`}>{d.title}</Link>
+                        {' '}({Math.round(d.similarity * 100)}% similar)</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
           <button type="button" className="btn-primary"
             disabled={form.title.trim().length < 4 || form.body.trim().length < 4}
             onClick={async () => {
