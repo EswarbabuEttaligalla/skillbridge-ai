@@ -1,21 +1,14 @@
 import re
 import uuid
 from datetime import datetime
-from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.core.catalogue import CAREER_ROLES, LEARNING_FORMATS
+from app.core.urls import validate_http_url
 from app.models.entities import Role
 
-
-def _validate_http_url(value: str | None) -> str | None:
-    if value is None or value == "":
-        return None
-    parsed = urlparse(value.strip())
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError("Enter a valid http(s) URL")
-    return value.strip()
+_validate_http_url = validate_http_url
 
 
 def _validate_role(value: str | None) -> str | None:

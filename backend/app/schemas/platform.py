@@ -1,6 +1,8 @@
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.core.urls import validate_http_url
 
 
 class JobDescriptionIn(BaseModel):
@@ -61,6 +63,11 @@ class StudentProjectIn(BaseModel):
     progress_percent: int | None = Field(default=None, ge=0, le=100)
     github_url: str | None = Field(default=None, max_length=500)
     description: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("github_url")
+    @classmethod
+    def check_github_url(cls, value):
+        return validate_http_url(value)
 
 
 class ConversationIn(BaseModel):

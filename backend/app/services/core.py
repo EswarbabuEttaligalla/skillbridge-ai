@@ -22,6 +22,7 @@ from app.core.security import (
     verify_dummy_password,
     verify_password,
 )
+from app.core.urls import safe_http_url
 from app.models.entities import (
     AuditLog,
     AuthToken,
@@ -320,10 +321,10 @@ def profile_payload(db: Session, user: User) -> dict:
         "preparation_goals": profile.preparation_goals,
         "target_preparation_months": profile.target_preparation_months,
         "weekly_study_hours": profile.weekly_study_hours,
-        "github_url": profile.github_url,
-        "linkedin_url": profile.linkedin_url,
-        "portfolio_url": profile.portfolio_url,
-        "profile_photo_url": profile.profile_photo_url,
+        "github_url": safe_http_url(profile.github_url),
+        "linkedin_url": safe_http_url(profile.linkedin_url),
+        "portfolio_url": safe_http_url(profile.portfolio_url),
+        "profile_photo_url": safe_http_url(profile.profile_photo_url),
         "institution_id": institution.id if institution else None,
         "institution_name": institution.name if institution else None,
         "affiliation_status": first.affiliation_status if first else None,

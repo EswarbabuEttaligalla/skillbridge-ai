@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import ai_rate_limit, require_roles
+from app.core.urls import safe_http_url
 from app.db.session import get_db
 from app.models.entities import Role, StudentProfile, User
 from app.models.platform import (
@@ -392,7 +393,7 @@ def project_out(
         "learning_objectives": project.learning_objectives,
         "student_status": student_project.status if student_project else None,
         "progress_percent": student_project.progress_percent if student_project else 0,
-        "github_url": student_project.github_url if student_project else None,
+        "github_url": safe_http_url(student_project.github_url) if student_project else None,
         "description": student_project.description if student_project else None,
     }
     if recommendation:
@@ -452,8 +453,7 @@ def upsert_my_project(
     project = db.get(Project, project_id)
     if not project:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
-    if payload.github_url and not payload.github_url.startswith(("http://", "https://")):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "GitHub URL must be http(s)")
+    # github_url scheme/host validated by StudentProjectIn (stored-XSS guard).
     row = db.scalar(
         select(StudentProject).where(
             StudentProject.user_id == user.id, StudentProject.project_id == project.id

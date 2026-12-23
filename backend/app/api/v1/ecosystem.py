@@ -10,11 +10,12 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import ai_rate_limit, auth_rate_limit, get_current_user, require_roles
+from app.core.urls import safe_http_url, validate_http_url
 from app.db.session import get_db
 from app.models.ecosystem import (
     Announcement,
@@ -39,6 +40,17 @@ from app.services.email import get_email_service
 
 router = APIRouter(tags=["ecosystem"])
 student_only = require_roles(Role.student)
+
+
+def _url_validator(*fields: str):
+    """Pydantic field validator rejecting non-http(s) URLs (stored XSS)."""
+
+    @field_validator(*fields)
+    @classmethod
+    def _check(cls, value):
+        return validate_http_url(value)
+
+    return _check
 
 
 def _deliver_decision_email(*, to: str, subject: str, body: str) -> None:
@@ -137,8 +149,8 @@ def college_out(db: Session, inst: Institution) -> CollegeOut:
         state=inst.state,
         country=inst.country,
         institution_type=inst.institution_type,
-        website_url=inst.website_url,
-        logo_url=inst.logo_url,
+        website_url=safe_http_url(inst.website_url),
+        logo_url=safe_http_url(inst.logo_url),
         description=inst.description,
         student_count=count,
     )
@@ -344,6 +356,8 @@ class CollegeRequestIn(BaseModel):
     institution_type: str | None = Field(default=None, max_length=80)
     website_url: str | None = Field(default=None, max_length=500)
 
+    _check_website = _url_validator("website_url")
+
 
 def _normalize(value: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (value or "").lower()).strip()
@@ -354,15 +368,13 @@ def _college_key(name, city=None, state=None, country=None) -> str:
 
 
 def _valid_website(url: str | None) -> str | None:
-    if not url:
-        return None
-    cleaned = url.strip()
-    if not re.match(r"^https?://[^\s/$.?#].[^\s]*$", cleaned, re.IGNORECASE):
+    try:
+        return validate_http_url(url)
+    except ValueError:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "College website must be a valid http(s) URL",
-        )
-    return cleaned
+        ) from None
 
 
 def _request_out(r: InstitutionRequest, db: Session | None = None) -> dict:
@@ -376,7 +388,7 @@ def _request_out(r: InstitutionRequest, db: Session | None = None) -> dict:
         "state": r.state,
         "country": r.country,
         "institution_type": r.institution_type,
-        "website_url": r.website_url,
+        "website_url": safe_http_url(r.website_url),
         "status": r.status,
         "institution_id": r.institution_id,
         "decision_reason": r.decision_reason,
@@ -648,7 +660,10 @@ def public_profile(db: Session, viewer: User, student: User) -> dict | None:
                 StudentProject.status.in_(["in_progress", "completed"]),
             )
         ).all()
-        projects = [{"title": p.title, "status": sp.status, "github_url": sp.github_url} for sp, p in rows]
+        projects = [
+            {"title": p.title, "status": sp.status, "github_url": safe_http_url(sp.github_url)}
+            for sp, p in rows
+        ]
     conn = connection_between(db, viewer.id, student.id) if viewer.id != student.id else None
     following = bool(
         db.scalar(select(Follow).where(Follow.follower_id == viewer.id, Follow.followee_id == student.id))
@@ -657,7 +672,7 @@ def public_profile(db: Session, viewer: User, student: User) -> dict | None:
         "user_id": student.id,
         "name": profile.display_name or student.full_name,
         "headline": profile.headline,
-        "photo_url": profile.profile_photo_url,
+        "photo_url": safe_http_url(profile.profile_photo_url),
         "college": inst.name if inst else None,
         "college_id": inst.id if inst else None,
         "affiliation_status": m.affiliation_status if m else None,
@@ -673,9 +688,9 @@ def public_profile(db: Session, viewer: User, student: User) -> dict | None:
         "availability": profile.availability,
         "achievements": profile.achievements or [],
         "certifications": profile.certifications or [],
-        "github_url": profile.github_url if vis.get("links", True) else None,
-        "linkedin_url": profile.linkedin_url if vis.get("links", True) else None,
-        "portfolio_url": profile.portfolio_url if vis.get("links", True) else None,
+        "github_url": safe_http_url(profile.github_url) if vis.get("links", True) else None,
+        "linkedin_url": safe_http_url(profile.linkedin_url) if vis.get("links", True) else None,
+        "portfolio_url": safe_http_url(profile.portfolio_url) if vis.get("links", True) else None,
         "skills": skills,
         "verified_skills": [s["name"] for s in skills if s["evidence"] == "ASSESSMENT_VERIFIED"],
         "projects": projects,
@@ -1275,6 +1290,8 @@ class CollabProjectIn(BaseModel):
     application_deadline: datetime | None = None
     github_url: str | None = Field(default=None, max_length=500)
 
+    _check_github = _url_validator("github_url")
+
 
 def project_out(db: Session, viewer: User, p: CollabProject, detail: bool = False) -> dict:
     owner = db.get(User, p.owner_id)
@@ -1290,7 +1307,7 @@ def project_out(db: Session, viewer: User, p: CollabProject, detail: bool = Fals
         "difficulty": p.difficulty,
         "duration_weeks": p.duration_weeks,
         "application_deadline": p.application_deadline,
-        "github_url": p.github_url,
+        "github_url": safe_http_url(p.github_url),
         "status": p.status,
         "owner": public_profile(db, viewer, owner) if owner else None,
         "member_count": len(members),
@@ -1426,6 +1443,8 @@ class CollabProjectPatch(BaseModel):
     status: str | None = Field(default=None, pattern="^(open|in_progress|completed|closed)$")
     github_url: str | None = Field(default=None, max_length=500)
     positions: int | None = Field(default=None, ge=1, le=20)
+
+    _check_github = _url_validator("github_url")
 
 
 @router.patch("/collab-projects/{project_id}")
@@ -2174,6 +2193,18 @@ class StudyGroupIn(BaseModel):
     resources: list[str] = Field(default_factory=list, max_length=20)
     is_public: bool = True
 
+    @field_validator("resources")
+    @classmethod
+    def _check_resources(cls, value):
+        # Resources are rendered as links; each must be a valid http(s) URL.
+        cleaned = []
+        for item in value or []:
+            url = validate_http_url(item)
+            if url is None or len(url) > 500:
+                raise ValueError("Each resource must be a valid http(s) URL")
+            cleaned.append(url)
+        return cleaned
+
 
 def group_out(db: Session, viewer: User, g: StudyGroup, detail: bool = False) -> dict:
     member = db.scalar(
@@ -2188,7 +2219,7 @@ def group_out(db: Session, viewer: User, g: StudyGroup, detail: bool = False) ->
         "description": g.description,
         "goal": g.goal,
         "weekly_target": g.weekly_target,
-        "resources": g.resources or [],
+        "resources": [u for u in (safe_http_url(r) for r in (g.resources or [])) if u],
         "is_public": g.is_public,
         "owner": public_profile(db, viewer, db.get(User, g.owner_id)) if db.get(User, g.owner_id) else None,
         "member_count": db.scalar(
@@ -2239,7 +2270,7 @@ def group_out(db: Session, viewer: User, g: StudyGroup, detail: bool = False) ->
                 "kind": s.kind,
                 "title": s.title,
                 "scheduled_at": s.scheduled_at,
-                "meeting_url": s.meeting_url,
+                "meeting_url": safe_http_url(s.meeting_url),
             }
             for s in db.scalars(
                 select(StudySession).where(StudySession.group_id == g.id).order_by(StudySession.scheduled_at)
@@ -2412,6 +2443,8 @@ class SessionIn(BaseModel):
     scheduled_at: datetime
     meeting_url: str | None = Field(default=None, max_length=500)
 
+    _check_meeting = _url_validator("meeting_url")
+
 
 @router.post("/study-groups/{group_id}/sessions", status_code=status.HTTP_201_CREATED)
 def create_session(
@@ -2497,6 +2530,8 @@ class EventIn(BaseModel):
     capacity: int | None = Field(default=None, ge=1, le=100000)
     institution_id: uuid.UUID | None = None
 
+    _check_external = _url_validator("external_url")
+
 
 def event_out(db: Session, viewer: User, e: Event) -> dict:
     organizer = db.get(User, e.organizer_id)
@@ -2516,7 +2551,7 @@ def event_out(db: Session, viewer: User, e: Event) -> dict:
         "starts_at": e.starts_at,
         "ends_at": e.ends_at,
         "registration_deadline": e.registration_deadline,
-        "external_url": e.external_url,
+        "external_url": safe_http_url(e.external_url),
         "capacity": e.capacity,
         "verification_status": e.verification_status,
         "organizer": public_profile(db, viewer, organizer) if organizer else None,
