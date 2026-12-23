@@ -517,3 +517,23 @@ live verification of the ₹0 stack, per `docs/FREE_DEPLOYMENT_PLAN.md`.
 - Remaining: live frontend/backend mismatch until Render deployment
   (Eswar's authorisation); duplicate paraphrase false negatives;
   documented LOW limitations in PLATFORM_GAP_TRACKER.md.
+
+## Production UI failure remediation (23 Dec 2026, base 8920453)
+- Resume crash f2aeb2b: needs_ocr/failed resumes exposed analysis={}
+  (truthy in JS) and ResumePage mapped analysis.checks (undefined).
+  Backend now returns analysis=null; frontend shape-guards and shows
+  status. Regression: backend short-PDF + frontend component tests.
+- Auth hangs fef26cd: verification/reset email was sent synchronously
+  in the register request (SMTP 15s/op). Email now runs as a
+  BackgroundTask after the response; SMTP timeout 10s/op
+  (SMTP_TIMEOUT_SECONDS, optional); Postgres connect_timeout=10,
+  pool_timeout=10, pool_recycle=300 so DB wake/unreachable fails fast.
+  Accounts are never silently verified on email failure.
+- Messages crash 8f102bf: Assistant and Messages shared React Query
+  key ['conversations'] with different payload shapes; cache collision
+  crashed Messages after visiting Assistant. Keys split
+  (assistant-conversations / message-conversations), defensive
+  rendering + error state, error boundary resets per route.
+- Verification: backend 108 passed (826.19s), Ruff check/format clean
+  (70 files), frontend TypeScript clean, 14 Vitest passed, production
+  build passed. Not deployed; awaiting Eswar's deployment authorisation.
