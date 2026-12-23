@@ -280,52 +280,128 @@ _CONCEPT_SYNONYMS = {
 }
 
 
-def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
-    """Rubric scoring with synonym-aware concept detection.
+_STOPWORDS = {
+    "the", "a", "an", "and", "or", "to", "of", "in", "for", "is", "are",
+    "i", "we", "you", "it", "this", "that", "with", "on", "as", "at",
+    "by", "be", "so", "if", "then", "first", "because", "example",
+    "instance", "would", "use", "using", "used",
+}
 
-    Keyword/concept presence is evidence of coverage, not proof of
-    understanding — the evaluation says so explicitly.
+
+def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
+    """Explainable rubric scoring, resistant to keyword stuffing.
+
+    A concept is credited only when it (or a synonym) appears in a
+    positive, non-negated clause with explanatory context around it —
+    naming or repeating keywords is not coverage. Repetition is
+    penalised via lexical diversity, explanation quality is based on
+    distinct content and reasoning markers (not raw word count), and
+    coverage is counted once in the overall score. Concept presence
+    indicates coverage, not proof of understanding; interview evidence
+    never creates assessment-verified proficiency.
     """
+    import re
+
+    from app.services.semantic import mention_context
+
     lowered = answer.lower()
-    matched, missing, via = [], [], {}
-    for concept in concepts:
+    tokens = re.findall(r"[a-z0-9+#.]+", lowered)
+    content = [t for t in tokens if t not in _STOPWORDS and len(t) > 2]
+    unique_content = set(content)
+    diversity = len(unique_content) / len(content) if content else 0.0
+    repetition_detected = len(content) >= 20 and diversity < 0.45
+    sentences = [s for s in re.split(r"[.!?\n]+", lowered) if s.strip()]
+
+    def concept_terms(concept: str) -> list[str]:
         c = concept.lower()
-        if c in lowered:
+        return [c, *_CONCEPT_SYNONYMS.get(c, [])]
+
+    matched, missing, negated, via = [], [], [], {}
+    for concept in concepts:
+        credited = None
+        saw_negated = False
+        for term in concept_terms(concept):
+            for m in re.finditer(re.escape(term), lowered):
+                context = mention_context(answer, m.start(), m.end())
+                if context == "negated":
+                    saw_negated = True
+                    continue
+                # Explanatory context: distinct non-concept content words
+                # in the same sentence. A bare keyword list earns nothing.
+                sent_start = max(lowered.rfind(c, 0, m.start()) for c in ".!?\n") + 1
+                sent_end_candidates = [lowered.find(c, m.end()) for c in ".!?\n"]
+                sent_end = min([c for c in sent_end_candidates if c != -1], default=len(lowered))
+                sentence = lowered[sent_start:sent_end]
+                sent_words = {
+                    t
+                    for t in re.findall(r"[a-z0-9+#.]+", sentence)
+                    if t not in _STOPWORDS and len(t) > 2
+                }
+                # Other rubric concepts do not count as explanatory context:
+                # listing every keyword in one breath earns no credit.
+                concept_words = set(
+                    re.findall(
+                        r"[a-z0-9+#.]+",
+                        " ".join(t for c in concepts for t in concept_terms(c)),
+                    )
+                )
+                if len(sent_words - concept_words) >= 3:
+                    credited = "exact" if term == concept.lower() else f"synonym:{term}"
+                    break
+            if credited:
+                break
+        if credited:
             matched.append(concept)
-            via[concept] = "exact"
-            continue
-        syns = _CONCEPT_SYNONYMS.get(c, [])
-        hit = next((s for s in syns if s in lowered), None)
-        # partial token overlap for multi-word concepts
-        if not hit and len(c.split()) > 1:
-            toks = [t for t in c.split() if len(t) > 3]
-            if toks and sum(t in lowered for t in toks) >= len(toks) - 1:
-                hit = "partial phrase"
-        if hit:
-            matched.append(concept)
-            via[concept] = f"synonym:{hit}"
+            via[concept] = credited
         else:
             missing.append(concept)
-    words = len(answer.split())
+            if saw_negated:
+                negated.append(concept)
+
     coverage = round(10 * len(matched) / len(concepts), 1) if concepts else 5.0
-    explanation = round(min(10.0, words / 12), 1)
-    structure = (
-        8.0
-        if any(
-            w in lowered
-            for w in ("first", "then", "because", "example", "for instance", "trade-off", "tradeoff")
-        )
-        else 5.0
+    # Explanation quality: distinct content, sentence development and
+    # reasoning markers — repetition adds nothing.
+    markers = sum(
+        1
+        for w in ("because", "example", "for instance", "trade-off", "tradeoff",
+                  "however", "therefore", "so that", "when", "if ")
+        if w in lowered
     )
-    overall = round(0.5 * coverage + 0.2 * explanation + 0.15 * structure + 0.15 * coverage, 1)
+    explanation = min(
+        10.0,
+        0.12 * len(unique_content) + 0.8 * min(len(sentences), 5) + 0.7 * min(markers, 4),
+    )
+    if repetition_detected:
+        explanation *= diversity / 0.45
+    explanation = round(explanation, 1)
+    structure = 8.0 if markers >= 2 and len(sentences) >= 2 else 6.0 if markers >= 1 else 4.0
+    if repetition_detected:
+        structure = min(structure, 3.0)
+    # Coverage counted once.
+    overall = round(0.55 * coverage + 0.25 * explanation + 0.20 * structure, 1)
+    if repetition_detected:
+        overall = min(overall, 4.0)
+    if negated and not matched:
+        overall = min(overall, 3.0)
     follow_ups = [
-        f"You didn't mention {m} — how would {m} change your answer in production?" for m in missing[:2]
+        f"You didn't demonstrate {m} — how would {m} change your answer in production?"
+        for m in missing[:2]
     ] or ["Good coverage — now explain the main trade-off and when you would choose differently."]
     suggestions = []
     if missing:
-        suggestions.append(f"Add explicit coverage of: {', '.join(missing)}.")
-    if words < 60:
-        suggestions.append("Expand with a concrete example; short answers score low on explanation.")
+        suggestions.append(f"Explain these concepts in context, not just by name: {', '.join(missing)}.")
+    if negated:
+        suggestions.append(
+            "Negated mentions (" + ", ".join(negated) + ") earn no credit; "
+            "explain when and why you would use each concept."
+        )
+    if repetition_detected:
+        suggestions.append(
+            "Repeated keywords were detected and discounted; write distinct "
+            "sentences explaining how each concept works."
+        )
+    if len(unique_content) < 25:
+        suggestions.append("Expand with a concrete example and the reasoning behind each choice.")
     if structure < 8:
         suggestions.append("Structure: define, explain how it works, give an example, state trade-offs.")
     return {
@@ -339,19 +415,25 @@ def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
         "matched_concepts": matched,
         "matched_via": via,
         "missing_concepts": missing,
+        "negated_concepts": negated,
+        "repetition_detected": repetition_detected,
+        "lexical_diversity": round(diversity, 2),
         "follow_up_questions": follow_ups,
         "improvement_suggestions": suggestions,
         "feedback": (
-            "Strong coverage of the expected concepts."
-            if not missing
+            "Strong coverage of the expected concepts, explained in context."
+            if not missing and not repetition_detected
             else f"Cover these points next time: {', '.join(missing)}."
+            if missing
+            else "Concepts were named but repetition was discounted; explain each one."
         ),
         "next_steps": "Practise the follow-up questions, then retry at the same difficulty.",
-        "rubric_note": "Explainable rubric scoring with synonym-aware concept detection; "
-        "concept presence indicates coverage, not proof of understanding. Interview "
-        "evidence never creates assessment-verified proficiency.",
+        "rubric_note": "Explainable rubric scoring: concepts earn credit only when "
+        "explained in a positive clause; keyword repetition and negated mentions "
+        "earn none. Concept presence indicates coverage, not proof of "
+        "understanding. Interview evidence never creates assessment-verified "
+        "proficiency.",
     }
-
 
 def interview_coach(db: Session, user: User) -> dict:
     rows = db.scalars(
@@ -633,7 +715,7 @@ def suggest_tags(title: str, body: str) -> list[str]:
     from app.services.semantic import SYNONYM_PHRASES
 
     text = f"{title} {body}"
-    tags = [s["skill"] for s in find_skills(text)]
+    tags = [s["skill"] for s in find_skills(text, exclude_non_evidence=False)]
     lowered = text.lower()
     for phrase, skill in SYNONYM_PHRASES.items():
         if phrase in lowered and skill not in tags:
