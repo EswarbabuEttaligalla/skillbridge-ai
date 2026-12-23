@@ -298,6 +298,12 @@ def create_staff(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Staff role must be placement_officer or college_admin"
         )
+    if payload.role == Role.college_admin and user.role != Role.platform_admin:
+        # Parity with assign/remove: a college admin cannot mint a peer admin.
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Only a platform administrator can create a college administrator",
+        )
     staff = svc.create_user(
         db, email=payload.email, password=payload.password, full_name=payload.full_name, role=payload.role
     )
@@ -346,11 +352,34 @@ def assign_existing_staff(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Platform administrators cannot be reassigned"
         )
-    if institution.id in svc.institution_ids_of(db, target.id):
+    if not target.is_active:
+        # Assignment must never silently reactivate a deactivated account.
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "This account is deactivated and cannot be assigned as staff",
+        )
+    target_institutions = svc.institution_ids_of(db, target.id)
+    if institution.id in target_institutions:
         raise HTTPException(status.HTTP_409_CONFLICT, "User already belongs to this institution")
+    if target_institutions:
+        # No conscripting students/staff who belong to another institution.
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "User already belongs to another institution; they must be "
+            "removed there before being assigned here",
+        )
+    if target.role in (Role.college_admin, Role.placement_officer) and (user.role != Role.platform_admin):
+        # Existing staff accounts are reassigned by the platform only; a
+        # college admin may promote a student to placement_officer.
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Only a platform administrator can reassign an existing staff account",
+        )
     target.role = payload.role
-    target.is_active = True
     svc.join_institution(db, target, institution, payload.department_id)
+    # Role change invalidates existing sessions: old refresh tokens must
+    # not mint access tokens carrying stale privileges/context.
+    svc.revoke_all_refresh_tokens(db, target.id)
     svc.audit(
         db,
         user.id,
