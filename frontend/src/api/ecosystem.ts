@@ -10,8 +10,11 @@ export interface College {
 export interface CollegeRequest {
   id: string; name: string; university: string | null; city: string | null;
   state: string | null; country: string | null; website_url: string | null;
+  institution_type: string | null;
   status: string; institution_id: string | null; created_at: string;
   decision_reason: string | null; reviewed_at: string | null;
+  reviewed_by_name: string | null;
+  requested_by_name: string | null; requested_by_email: string | null;
 }
 
 const qs = (params: Record<string, string | number | undefined>) => {

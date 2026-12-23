@@ -153,6 +153,8 @@ export function AdminPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [requestStatus, setRequestStatus] = useState('pending');
   const [requestQ, setRequestQ] = useState('');
+  const [requestPage, setRequestPage] = useState(0);
+  const [expandedRequest, setExpandedRequest] = useState<string | null>(null);
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
   const [userQ, setUserQ] = useState('');
   const [suspendReasons, setSuspendReasons] = useState<Record<string, string>>({});
@@ -162,8 +164,10 @@ export function AdminPage() {
 
   const overview = useQuery({ queryKey: ['admin-overview'], queryFn: platform.adminOverview });
   const requests = useQuery({
-    queryKey: ['admin-college-requests', requestStatus, requestQ],
-    queryFn: () => platform.adminCollegeRequests({ status: requestStatus || undefined, q: requestQ, limit: 50 }),
+    queryKey: ['admin-college-requests', requestStatus, requestQ, requestPage],
+    queryFn: () => platform.adminCollegeRequests({
+      status: requestStatus || undefined, q: requestQ, limit: 20, offset: requestPage * 20,
+    }),
     enabled: tab === 'colleges',
   });
   const users = useQuery({
@@ -256,7 +260,7 @@ export function AdminPage() {
           </p>
           <div className="flex flex-wrap gap-3">
             <select className="input max-w-[180px]" aria-label="Status filter" value={requestStatus}
-              onChange={(e) => setRequestStatus(e.target.value)}>
+              onChange={(e) => { setRequestStatus(e.target.value); setRequestPage(0); }}>
               <option value="pending">Pending review</option>
               <option value="approved">Approved</option>
               <option value="rejected">Rejected</option>
@@ -264,7 +268,7 @@ export function AdminPage() {
             </select>
             <input className="input max-w-xs" placeholder="Search name, city, university…"
               aria-label="Search college requests" value={requestQ}
-              onChange={(e) => setRequestQ(e.target.value)} />
+              onChange={(e) => { setRequestQ(e.target.value); setRequestPage(0); }} />
           </div>
           {requests.isLoading ? <p className="text-slate-500">Loading requests…</p>
             : !requests.data?.items.length ? (
@@ -287,6 +291,33 @@ export function AdminPage() {
                       {r.reviewed_at && <> · reviewed {new Date(r.reviewed_at).toLocaleDateString()}</>}
                     </p>
                     {r.decision_reason && <p className="text-slate-600">Decision reason: {r.decision_reason}</p>}
+                    <button type="button" className="text-sm font-semibold text-indigo-600"
+                      aria-expanded={expandedRequest === r.id}
+                      onClick={() => setExpandedRequest(expandedRequest === r.id ? null : r.id)}>
+                      {expandedRequest === r.id ? 'Hide details' : 'View details'}
+                    </button>
+                    {expandedRequest === r.id && (
+                      <dl className="grid gap-x-8 gap-y-1.5 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
+                        {([
+                          ['Institution type', r.institution_type ?? 'Not provided'],
+                          ['University', r.university ?? 'Not provided'],
+                          ['Location', [r.city, r.state, r.country].filter(Boolean).join(', ') || 'Not provided'],
+                          ['Website', r.website_url ?? 'Not provided'],
+                          ['Status', r.status],
+                          ['Requested by', `${r.requested_by_name ?? 'student'} (${r.requested_by_email ?? '—'})`],
+                          ['Requested on', new Date(r.created_at).toLocaleString()],
+                          ['Reviewed by', r.reviewed_by_name ?? 'Not reviewed yet'],
+                          ['Reviewed on', r.reviewed_at ? new Date(r.reviewed_at).toLocaleString() : '—'],
+                          ['Directory institution ID', r.institution_id ?? 'Not created/linked yet'],
+                          ['Decision reason', r.decision_reason ?? '—'],
+                        ] as Array<[string, string]>).map(([label, value]) => (
+                          <div key={label} className="flex justify-between gap-4">
+                            <dt className="text-slate-500">{label}</dt>
+                            <dd className="break-all text-right font-medium">{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
                     {r.status === 'pending' && (
                       <div className="flex flex-wrap items-center gap-2">
                         <button type="button" className="btn-primary !py-1.5"
@@ -311,6 +342,20 @@ export function AdminPage() {
               </ul>
             )}
         </section>
+      )}
+
+      {tab === 'colleges' && (requests.data?.total ?? 0) > 20 && (
+        <nav className="flex items-center justify-between text-sm" aria-label="College request pages">
+          <button type="button" className="btn-secondary !py-1.5" disabled={requestPage === 0}
+            onClick={() => setRequestPage((p) => Math.max(0, p - 1))}>Previous</button>
+          <span className="text-slate-500">
+            Showing {requestPage * 20 + 1}–{Math.min(requestPage * 20 + (requests.data?.items.length ?? 0), requests.data?.total ?? 0)}
+            {' '}of {requests.data?.total} · Page {requestPage + 1} of {Math.ceil((requests.data?.total ?? 0) / 20)}
+          </span>
+          <button type="button" className="btn-secondary !py-1.5"
+            disabled={(requestPage + 1) * 20 >= (requests.data?.total ?? 0)}
+            onClick={() => setRequestPage((p) => p + 1)}>Next</button>
+        </nav>
       )}
 
       {tab === 'users' && (
