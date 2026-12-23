@@ -33,7 +33,7 @@ export default function AssistantPage() {
     queryKey: ['mentor'], queryFn: platform.mentor,
   });
   const { data: conversations } = useQuery({
-    queryKey: ['conversations'], queryFn: platform.conversations,
+    queryKey: ['assistant-conversations'], queryFn: platform.conversations,
   });
   const { data: active } = useQuery({
     queryKey: ['conversation', activeId],
@@ -53,7 +53,7 @@ export default function AssistantPage() {
     },
     onSuccess: () => {
       setMessage('');
-      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['assistant-conversations'] });
       queryClient.invalidateQueries({ queryKey: ['conversation', activeId] });
     },
     onError: (e) => setNotice(e instanceof Error ? e.message : 'Assistant unavailable'),
@@ -129,7 +129,7 @@ export default function AssistantPage() {
                   onClick={async () => {
                     await platform.deleteConversation(conversation.id);
                     if (activeId === conversation.id) setActiveId(null);
-                    queryClient.invalidateQueries({ queryKey: ['conversations'] });
+                    queryClient.invalidateQueries({ queryKey: ['assistant-conversations'] });
                   }}>
                   ✕
                 </button>

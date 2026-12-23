@@ -1,5 +1,5 @@
 import { Component, Suspense, lazy, type ReactNode } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
 import { useAuth } from './context/AuthContext';
 import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthPages';
@@ -58,8 +58,10 @@ function Protected({ children, roles }: { children: ReactNode; roles?: Role[] })
 const STAFF: Role[] = ['placement_officer', 'college_admin', 'platform_admin'];
 
 export default function App() {
+  const location = useLocation();
   return (
-    <ErrorBoundary>
+    // Keyed by route: a crash on one page must not stick across SPA navigation.
+    <ErrorBoundary key={location.pathname}>
     <Suspense fallback={<p className="p-10 text-center text-slate-500">Loading…</p>}>
     <Routes>
       <Route path="/login" element={<LoginPage />} />

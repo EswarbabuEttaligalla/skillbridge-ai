@@ -1480,21 +1480,24 @@ export function EventDetailPage() {
 import { messaging } from '../api/ecosystem';
 
 export function MessagesPage() {
-  const { data, isLoading } = useQuery({
-    queryKey: ['conversations'], queryFn: messaging.conversations, refetchInterval: 15000,
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['message-conversations'], queryFn: messaging.conversations, refetchInterval: 15000,
   });
+  const items = Array.isArray(data?.items) ? data.items : [];
   return (
     <div className="max-w-3xl space-y-6">
       <PageHeader title="Messages"
         subtitle="Direct messages with your connections. Updates refresh automatically." />
       {isLoading ? <p className="text-slate-500">Loading conversations…</p>
-        : !data?.items.length ? (
+        : isError ? (
+          <p role="alert" className="card text-red-700">Could not load conversations. Please try again shortly.</p>
+        ) : !items.length ? (
           <EmptyState title="No conversations yet">
             Connect with a student from Discover, then message them from their profile.
           </EmptyState>
         ) : (
           <ul className="space-y-2">
-            {data.items.map((c) => (
+            {items.map((c) => (
               <li key={c.conversation_id}>
                 <Link to={`/messages/${c.student?.user_id}`}
                   className="card flex items-center justify-between gap-3 !py-3 hover:border-indigo-200">
@@ -1534,8 +1537,8 @@ export function ConversationPage() {
       <PageHeader title={data.student?.name ?? 'Conversation'}
         subtitle={data.student?.college ?? undefined} />
       <section className="card flex max-h-[60vh] flex-col gap-2 overflow-y-auto" aria-live="polite">
-        {!data.messages.length && <p className="text-sm text-slate-500">No messages yet. Say hello!</p>}
-        {data.messages.map((m) => (
+        {!(data.messages ?? []).length && <p className="text-sm text-slate-500">No messages yet. Say hello!</p>}
+        {(data.messages ?? []).map((m) => (
           <div key={m.id} className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-sm ${
             m.is_mine ? 'self-end bg-indigo-600 text-white' : 'self-start bg-slate-100 text-slate-800'}`}>
             <p className="whitespace-pre-wrap">{m.body}</p>
@@ -1550,7 +1553,7 @@ export function ConversationPage() {
         await messaging.send(userId, body.trim());
         setBody('');
         queryClient.invalidateQueries({ queryKey: ['messages', userId] });
-        queryClient.invalidateQueries({ queryKey: ['conversations'] });
+        queryClient.invalidateQueries({ queryKey: ['message-conversations'] });
       }}>
         <input className="input flex-1" placeholder="Write a message…" aria-label="Message"
           value={body} onChange={(e) => setBody(e.target.value)} />
@@ -1564,7 +1567,7 @@ export function ConversationPage() {
         <button type="button" className="btn-secondary !py-1.5 text-red-600" onClick={async () => {
           if (window.confirm('Block this student?')) {
             await network.block(userId);
-            queryClient.invalidateQueries({ queryKey: ['conversations'] });
+            queryClient.invalidateQueries({ queryKey: ['message-conversations'] });
           }
         }}>Block</button>
       </div>
