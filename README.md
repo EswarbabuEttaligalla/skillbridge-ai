@@ -71,3 +71,5 @@ npm run build                                         # typecheck + production b
 - `docs/API.md` — API contract
 - `docs/FINAL_FULL_PROJECT_AUDIT.md` — final audit, completion %, limitations, verdict
 - `docs/PROGRESS.md` — what is done, test results, known issues
+- `docs/DEMO_GUIDE.md` — live demonstration script
+- `docs/HANDOVER.md` — closure status, limitations, pilot next action
