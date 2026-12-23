@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
 export function PageHeader({ title, subtitle, action }: {
   title: string; subtitle?: string; action?: ReactNode;
@@ -95,6 +96,22 @@ export function Modal({ title, onClose, children }: {
         </div>
         {children}
       </div>
+    </div>
+  );
+}
+
+export function NotFoundPage({ homeTo = '/', homeLabel = 'Go to your dashboard' }: {
+  homeTo?: string; homeLabel?: string;
+}) {
+  return (
+    <div className="mx-auto max-w-md space-y-4 p-10 text-center">
+      <p className="text-5xl font-bold text-indigo-600" aria-hidden="true">404</p>
+      <h1 className="text-xl font-bold">Page not found</h1>
+      <p className="text-sm text-slate-500">
+        This page does not exist, or the link you followed is out of date.
+        Nothing was changed by opening it.
+      </p>
+      <Link to={homeTo} className="btn-primary inline-block">{homeLabel}</Link>
     </div>
   );
 }

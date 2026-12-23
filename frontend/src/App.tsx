@@ -1,6 +1,7 @@
 import { Component, Suspense, lazy, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
+import { NotFoundPage } from './components/ui';
 import { useAuth } from './context/AuthContext';
 import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthPages';
 import DashboardPage, { AnnouncementsPage } from './pages/DashboardPage';
@@ -114,8 +115,9 @@ export default function App() {
         <Route path="assistant" element={<Protected roles={['student']}><AssistantPage /></Protected>} />
         <Route path="analytics" element={<Protected roles={STAFF}><AnalyticsPage /></Protected>} />
         <Route path="admin" element={<Protected roles={['platform_admin']}><AdminPage /></Protected>} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Route>
+      <Route path="*" element={<NotFoundPage homeTo="/login" homeLabel="Go to sign in" />} />
     </Routes>
     </Suspense>
     </ErrorBoundary>
