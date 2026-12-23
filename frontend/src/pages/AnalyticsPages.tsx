@@ -495,15 +495,26 @@ export function AdminPage() {
             )}
           </div>
           <div className="card">
-            <h2 className="font-semibold">Configuration</h2>
+            <h2 className="font-semibold">AI engine & configuration</h2>
             <dl className="mt-3 space-y-2 text-sm">
-              {Object.entries(config.data ?? {}).map(([key, value]) => (
-                <div key={key} className="flex justify-between gap-4">
-                  <dt className="capitalize text-slate-500">{key.replaceAll('_', ' ')}</dt>
-                  <dd className="font-medium">{String(value)}</dd>
+              {([
+                ['AI engine', config.data?.ai_engine ?? 'local-deterministic-nlp'],
+                ['External AI calls', config.data?.external_ai_calls ? 'Yes' : 'No — zero-cost local engine'],
+                ['Embedding engine', config.data?.embedding_provider ?? 'local-tfidf'],
+                ['Environment', config.data?.environment ?? '—'],
+                ['Database', config.data?.database ?? '—'],
+                ['Email provider', config.data?.email_provider ?? '—'],
+              ] as Array<[string, string]>).map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-4">
+                  <dt className="text-slate-500">{label}</dt>
+                  <dd className="font-medium">{value}</dd>
                 </div>
               ))}
             </dl>
+            <p className="mt-3 text-sm text-slate-500">
+              All AI features run on the local deterministic engine. No external
+              AI provider or model is used.
+            </p>
           </div>
         </section>
       )}

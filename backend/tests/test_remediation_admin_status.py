@@ -43,3 +43,11 @@ def test_admin_system_smtp_configured_no_leakage(client, admin_headers, monkeypa
     body = client.get("/api/v1/admin/system", headers=admin_headers).json()
     assert body["smtp_configured"] is False
 
+
+def test_admin_configuration_ai_engine_local(client, admin_headers):
+    res = client.get("/api/v1/admin/configuration", headers=admin_headers)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["ai_engine"] == "local-deterministic-nlp"
+    assert body["external_ai_calls"] is False
+    assert "openai" not in res.text.lower()

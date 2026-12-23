@@ -80,9 +80,14 @@ describe('platform administration', () => {
     );
     fireEvent.click(await screen.findByRole('tab', { name: /System & email/ }));
     expect(await screen.findByText('SMTP configured')).toBeInTheDocument();
-    expect(screen.getByText('Email provider')).toBeInTheDocument();
+    expect(screen.getAllByText('Email provider').length).toBeGreaterThan(0);
     expect(screen.getByText('Emails sent (7 days)')).toBeInTheDocument();
     expect(screen.getByText('Last successful delivery')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/smtp_password|SMTP_PASSWORD/);
+    // AI status: local deterministic engine only, no stale provider/model info.
+    expect(await screen.findByText('AI engine')).toBeInTheDocument();
+    expect(screen.getByText('local-deterministic-nlp')).toBeInTheDocument();
+    expect(screen.getByText(/No — zero-cost local engine/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/openai|latency|provider configured/i);
   });
 });
