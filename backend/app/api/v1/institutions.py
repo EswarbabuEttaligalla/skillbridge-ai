@@ -305,7 +305,12 @@ def create_staff(
             "Only a platform administrator can create a college administrator",
         )
     staff = svc.create_user(
-        db, email=payload.email, password=payload.password, full_name=payload.full_name, role=payload.role
+        db,
+        email=payload.email,
+        password=payload.password,
+        full_name=payload.full_name,
+        role=payload.role,
+        must_change_password=True,
     )
     staff.is_email_verified = True
     svc.join_institution(db, staff, institution, payload.department_id)
@@ -452,7 +457,14 @@ def admin_create_user(
     db: Session = Depends(get_db),
 ):
     user = svc.create_user(
-        db, email=payload.email, password=payload.password, full_name=payload.full_name, role=payload.role
+        db,
+        email=payload.email,
+        password=payload.password,
+        full_name=payload.full_name,
+        role=payload.role,
+        # Staff/admin accounts get a temporary password from the creator;
+        # a student account created here keeps the password as set.
+        must_change_password=payload.role != Role.student,
     )
     user.is_email_verified = True
     if payload.institution_id:

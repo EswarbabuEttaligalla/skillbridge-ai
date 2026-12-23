@@ -43,6 +43,7 @@ class UserOut(BaseModel):
     role: Role
     is_active: bool
     is_email_verified: bool
+    must_change_password: bool = False
     created_at: datetime
 
 

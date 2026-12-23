@@ -7,6 +7,7 @@ export interface User {
   role: Role;
   is_active: boolean;
   is_email_verified: boolean;
+  must_change_password?: boolean;
   created_at: string;
 }
 

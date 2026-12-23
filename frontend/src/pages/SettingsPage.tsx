@@ -16,9 +16,13 @@ export default function SettingsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
 
+  const mustChange = Boolean(user?.must_change_password);
   const { data: sessions, isLoading: sessionsLoading } = useQuery({
     queryKey: ['sessions'],
     queryFn: accountService.sessions,
+    // Sessions/export/delete endpoints are blocked until the temporary
+    // password is changed; don't fire requests that will 403.
+    enabled: !mustChange,
   });
   const revokeSession = useMutation({
     mutationFn: accountService.revokeSession,
@@ -47,6 +51,12 @@ export default function SettingsPage() {
   return (
     <div className="max-w-2xl space-y-6">
       <PageHeader title="Settings" subtitle={`${user?.full_name} · ${user?.email}`} />
+      {mustChange && (
+        <Notice tone="error">
+          Your account was created with a temporary password. Change it below
+          to unlock the rest of SkillBridge AI.
+        </Notice>
+      )}
       {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}
 
       <section className="card">
@@ -54,7 +64,7 @@ export default function SettingsPage() {
         <p className="mt-1 text-sm text-slate-500">
           Download a JSON copy of your account, memberships and profile.
         </p>
-        <button className="btn-secondary mt-4" onClick={exportData}>Export my data</button>
+        <button className="btn-secondary mt-4" onClick={exportData} disabled={mustChange}>Export my data</button>
       </section>
 
       <section className="card">
@@ -131,7 +141,7 @@ export default function SettingsPage() {
         <p className="mt-1 text-sm text-slate-500">
           This permanently deletes your account, profile and sessions. It cannot be undone.
         </p>
-        <button className="btn-danger mt-4" onClick={() => setDeleteOpen(true)}>
+        <button className="btn-danger mt-4" onClick={() => setDeleteOpen(true)} disabled={mustChange}>
           Delete my account
         </button>
       </section>

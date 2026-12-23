@@ -49,7 +49,15 @@ def get_user_by_email(db: Session, email: str) -> User | None:
     return db.scalar(select(User).where(User.email == email.lower()))
 
 
-def create_user(db: Session, *, email: str, password: str, full_name: str, role: Role) -> User:
+def create_user(
+    db: Session,
+    *,
+    email: str,
+    password: str,
+    full_name: str,
+    role: Role,
+    must_change_password: bool = False,
+) -> User:
     if get_user_by_email(db, email):
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
     problem = validate_password_strength(password, email=email, full_name=full_name)
@@ -60,6 +68,7 @@ def create_user(db: Session, *, email: str, password: str, full_name: str, role:
         password_hash=hash_password(password),
         full_name=full_name.strip(),
         role=role,
+        must_change_password=must_change_password,
     )
     db.add(user)
     db.flush()

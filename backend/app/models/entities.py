@@ -50,6 +50,11 @@ class User(Base, TimestampMixin):
     role: Mapped[Role] = mapped_column(Enum(Role), default=Role.student, index=True, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # True for staff/admin accounts created by someone else with a temporary
+    # password; enforced in get_current_user until the password is changed.
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
     profile: Mapped["StudentProfile | None"] = relationship(
         back_populates="user", cascade="all, delete-orphan", uselist=False

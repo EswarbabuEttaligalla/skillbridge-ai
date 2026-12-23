@@ -49,8 +49,14 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
 
 function Protected({ children, roles }: { children: ReactNode; roles?: Role[] }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <p className="p-10 text-center text-slate-500">Loading SkillBridge AI…</p>;
   if (!user) return <Navigate to="/login" replace />;
+  // Temporary-password accounts may only reach Settings (change password)
+  // until they set their own password; the API enforces the same rule.
+  if (user.must_change_password && location.pathname !== '/settings') {
+    return <Navigate to="/settings" replace />;
+  }
   if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />;
   return <>{children}</>;
 }

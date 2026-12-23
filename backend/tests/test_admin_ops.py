@@ -23,6 +23,15 @@ def _staff_headers(client, admin_headers, email, role):
     assert res.status_code == 201, res.text
     login = client.post("/api/v1/auth/login", json={"email": email, "password": "GranitePeak88!"})
     assert login.status_code == 200, login.text
+    # Staff-created accounts must change the temporary password first.
+    changed = client.post(
+        "/api/v1/auth/change-password",
+        headers=auth_headers(login.json()),
+        json={"current_password": "GranitePeak88!", "new_password": "WillowStream66!"},
+    )
+    assert changed.status_code == 200, changed.text
+    login = client.post("/api/v1/auth/login", json={"email": email, "password": "WillowStream66!"})
+    assert login.status_code == 200, login.text
     return auth_headers(login.json())
 
 

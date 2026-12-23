@@ -20,6 +20,15 @@ def make_staff(client, admin_headers, institution_id, email, role="placement_off
     assert res.status_code == 201, res.text
     login = client.post("/api/v1/auth/login", json={"email": email, "password": "CedarBridge55!"})
     assert login.status_code == 200
+    # Staff-created accounts must change the temporary password first.
+    changed = client.post(
+        "/api/v1/auth/change-password",
+        headers=auth_headers(login.json()),
+        json={"current_password": "CedarBridge55!", "new_password": "WillowStream66!"},
+    )
+    assert changed.status_code == 200, changed.text
+    login = client.post("/api/v1/auth/login", json={"email": email, "password": "WillowStream66!"})
+    assert login.status_code == 200
     return auth_headers(login.json())
 
 

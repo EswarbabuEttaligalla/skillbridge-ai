@@ -80,8 +80,9 @@ def test_staff_management_lifecycle(client, admin_headers):
     removed = client.delete(f"/api/v1/institutions/{inst['id']}/staff/{officer_id}", headers=college_admin)
     assert removed.status_code == 204
     # Deactivated: login now fails and student data is untouched.
+    # (Password is the one set after the forced temporary-password change.)
     login = client.post(
-        "/api/v1/auth/login", json={"email": "officer@s.example.com", "password": "CedarBridge55!"}
+        "/api/v1/auth/login", json={"email": "officer@s.example.com", "password": "WillowStream66!"}
     )
     assert login.status_code == 403
 

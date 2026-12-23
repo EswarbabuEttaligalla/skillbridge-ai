@@ -183,6 +183,18 @@ def refresh(
     if not raw:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token required")
     user, new_raw = svc.rotate_refresh_token(db, raw)
+    if user.must_change_password:
+        # Allowlist is me/change-password/logout only; a fresh login is
+        # required to reach change-password after the access token expires.
+        svc.revoke_all_refresh_tokens(db, user.id)
+        db.commit()
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {
+                "code": "must_change_password",
+                "message": "You must change your temporary password before continuing",
+            },
+        )
     db.commit()
     _set_refresh_cookie(response, new_raw)
     _set_csrf_cookie(response)
@@ -246,6 +258,7 @@ def reset_password(payload: ResetPasswordIn, db: Session = Depends(get_db)):
     if problem:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
     user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
     svc.revoke_all_refresh_tokens(db, user.id)
     svc.audit(db, user.id, "auth.reset_password", str(user.id))
     db.commit()
@@ -266,6 +279,7 @@ def change_password(
     if problem:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
     user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
     svc.revoke_all_refresh_tokens(db, user.id)
     svc.audit(db, user.id, "auth.change_password", str(user.id))
     db.commit()

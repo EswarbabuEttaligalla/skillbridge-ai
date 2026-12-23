@@ -21,6 +21,7 @@ async function parseError(res: Response): Promise<string> {
   try {
     const body = await res.json();
     if (typeof body.detail === 'string') return body.detail;
+    if (body.detail && typeof body.detail.message === 'string') return body.detail.message;
     if (Array.isArray(body.detail)) return body.detail.map((d: { msg?: string }) => d.msg).filter(Boolean).join('; ');
   } catch { /* fall through */ }
   return `Request failed (${res.status})`;
