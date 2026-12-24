@@ -233,6 +233,10 @@ def skill_gap_report(
         .join(Skill, Skill.id == RoleSkillRequirement.skill_id)
         .where(RoleSkillRequirement.career_role_id == role.id)
     ).all()
+    # Only cite an assessment that actually exists in the bank: many
+    # taxonomy skills have no questions yet, and telling a student to
+    # "take a {skill} assessment" for those is a dead end (QA 2026-12-24).
+    assessable_skills = set(db.scalars(select(AssessmentQuestion.skill_name).distinct()))
     items = []
     weighted_gap = 0.0
     weighted_required = 0.0
@@ -246,12 +250,23 @@ def skill_gap_report(
             verified_count += 1
         weighted_gap += priority_score
         weighted_required += req.required_proficiency * req.weight * (0.6 if req.is_preferred else 1.0)
+        assessment_available = skill.name in assessable_skills
         if verified is None:
-            explanation = (
-                f"No assessment evidence yet for {skill.name}; take a "
-                f"{skill.name} assessment to verify proficiency against the "
-                f"required {req.required_proficiency:g}/10."
-            )
+            if assessment_available:
+                explanation = (
+                    f"No assessment evidence yet for {skill.name}; take a "
+                    f"{skill.name} assessment to verify proficiency against the "
+                    f"required {req.required_proficiency:g}/10."
+                )
+            else:
+                explanation = (
+                    f"No assessment evidence yet for {skill.name}, and no "
+                    f"{skill.name} assessment is currently available on "
+                    f"SkillBridge, so it cannot be assessment-verified yet "
+                    f"(required {req.required_proficiency:g}/10). Study it via "
+                    f"the linked resource; resume/project evidence stays "
+                    f"unverified until an assessment exists."
+                )
             status = "not_verified"
         elif gap == 0:
             explanation = f"Verified {verified:g}/10 meets the required {req.required_proficiency:g}/10."
@@ -274,6 +289,7 @@ def skill_gap_report(
                 "weight": req.weight,
                 "priority_score": priority_score,
                 "confidence": entry.get("verified_confidence"),
+                "assessment_available": assessment_available,
                 "evidence": entry.get("evidence", []),
                 "explanation": explanation,
                 "resource_title": skill.resource_title,

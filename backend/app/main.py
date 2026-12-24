@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
@@ -91,6 +92,27 @@ async def security_and_logging(request: Request, call_next):
 async def integrity_error_handler(request: Request, exc: IntegrityError):
     logger.warning("integrity error on %s %s", request.method, request.url.path)
     return JSONResponse(status_code=409, content={"detail": "That change conflicts with existing data"})
+
+
+@app.exception_handler(PoolTimeoutError)
+async def pool_exhaustion_handler(request: Request, exc: PoolTimeoutError):
+    """QueuePool checkout timed out: every pooled connection is held by a
+    concurrent request (see db_pool_* sizing in app/core/config.py).
+
+    This is transient overload, not a server bug, so return a controlled
+    503 with Retry-After instead of the generic 500 below. The detail is
+    deliberately generic: pool sizes/limits are not leaked to clients.
+    Logged as a warning without a traceback — under load this can fire
+    repeatedly and exception logging would flood the log (and Sentry).
+    Note /health and /ready draw from the same pool and already return
+    their own 503 when they cannot check out a connection.
+    """
+    logger.warning("database pool exhausted on %s %s; returning 503", request.method, request.url.path)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The service is busy; please retry shortly"},
+        headers={"Retry-After": str(max(1, round(settings.db_pool_timeout_seconds)))},
+    )
 
 
 @app.exception_handler(SQLAlchemyError)

@@ -652,7 +652,7 @@ export function CollabProjectsPage() {
     title: '', description: '', technologies: '', required_skills: '',
     roles_needed: '', positions: '2', difficulty: 'intermediate', duration_weeks: '6',
   });
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['collab', q, tech, mine],
     queryFn: () => collab.list({ q, technology: tech, mine: mine ? 'true' : undefined, status: mine ? 'all' : 'open' }),
   });
@@ -721,6 +721,12 @@ export function CollabProjectsPage() {
           onClick={() => setMine(!mine)}>My projects</button>
       </div>
       {isLoading ? <p className="text-slate-500">Loading projects…</p>
+        : isError ? (
+          <div role="alert" className="card space-y-3 text-red-700">
+            <p>Could not load projects{error instanceof Error ? `: ${error.message}` : ''}. This is a loading error, not an empty listing.</p>
+            <button type="button" className="btn-secondary" onClick={() => refetch()}>Retry</button>
+          </div>
+        )
         : !data?.length ? <EmptyState title="No projects found">Publish the first project idea and recruit teammates from other colleges.</EmptyState>
         : <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {data.map((p) => <ProjectCard key={p.id} p={p} />)}
@@ -1532,7 +1538,7 @@ export function EventsPage() {
     title: '', description: '', category: 'hackathon', mode: 'online',
     location: '', starts_at: '', registration_deadline: '', external_url: '',
   });
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['events', category, mode, q],
     queryFn: () => events.list({ category: category || undefined, mode: mode || undefined, q }),
   });
@@ -1604,6 +1610,12 @@ export function EventsPage() {
         </select>
       </div>
       {isLoading ? <p className="text-slate-500">Loading events…</p>
+        : isError ? (
+          <div role="alert" className="card space-y-3 text-red-700">
+            <p>Could not load events{error instanceof Error ? `: ${error.message}` : ''}. This is a loading error, not an empty listing.</p>
+            <button type="button" className="btn-secondary" onClick={() => refetch()}>Retry</button>
+          </div>
+        )
         : !data?.length ? (
           <EmptyState title="No upcoming events listed yet">
             Nothing matches these filters right now. Listings are labelled Official (verified organiser)

@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_JWT_SECRET = "dev-only-change-me-in-production-please-32chars"
@@ -22,6 +22,31 @@ class Settings(BaseSettings):
     # postgresql+psycopg://user:pass@host:5432/skillbridge
     # SQLite default exists only so local dev/tests run with zero setup.
     database_url: str = "sqlite:///./skillbridge_dev.db"
+    # DB pool sizing (PostgreSQL only; ignored for SQLite dev/tests).
+    # Production topology today: 1 Render instance x 1 uvicorn worker
+    # (backend/Dockerfile passes no --workers), so the per-process cap is
+    # also the app-wide cap: pool_size + max_overflow = 5 + 10 = 15 client
+    # connections to Neon's PgBouncer pooler. Baseline 5 are retained;
+    # overflow connections are closed on return, so idle footprint stays 5
+    # while short page-load bursts (several parallel API calls per student)
+    # can reach 15. Deliberately NOT matched to Starlette's 40-thread
+    # sync-endpoint threadpool: 40 concurrent transactions would merely
+    # move the queue onto the small Neon Free compute (and Render's 512 MB)
+    # instead of queueing briefly in-process. If workers/instances are ever
+    # added, total connections = processes x (pool_size + max_overflow) and
+    # these values must be lowered accordingly (Celery, disabled in
+    # production, would be another process with its own pool).
+    db_pool_size: int = Field(default=5, ge=1, le=20)
+    db_max_overflow: int = Field(default=10, ge=0, le=20)
+    # Bounded wait for a pooled connection: fail fast with a controlled 503
+    # (see app.main) rather than tying up a threadpool thread for 10s+ when
+    # every connection is held by a slow request.
+    db_pool_timeout_seconds: float = Field(default=5.0, ge=1, le=30)
+    # Recycle connections older than 5 min on checkout, matching Neon Free
+    # scale-to-zero after ~5 idle minutes; pool_pre_ping (session.py)
+    # detects any remaining stale connection before use.
+    db_pool_recycle_seconds: int = Field(default=300, ge=60, le=3600)
+    db_connect_timeout_seconds: int = Field(default=10, ge=1, le=30)
     jwt_secret: str = DEV_JWT_SECRET
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 15
@@ -88,6 +113,18 @@ class Settings(BaseSettings):
     @property
     def dev_tokens_enabled(self) -> bool:
         return self.expose_dev_tokens and self.environment == "development"
+
+    @model_validator(mode="after")
+    def _validate_db_pool_total(self) -> "Settings":
+        # Hard per-process ceiling so a misconfigured env var cannot
+        # oversubscribe the Neon Free compute / pooler. Raising this needs
+        # the processes x (pool_size + max_overflow) calculation redone.
+        if self.db_pool_size + self.db_max_overflow > 30:
+            raise ValueError(
+                "DB_POOL_SIZE + DB_MAX_OVERFLOW must be <= 30 per process "
+                f"(got {self.db_pool_size} + {self.db_max_overflow})"
+            )
+        return self
 
     @model_validator(mode="after")
     def _fail_fast_in_production(self) -> "Settings":

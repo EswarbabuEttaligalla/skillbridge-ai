@@ -9,7 +9,7 @@ export default function AssessmentsPage() {
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
   const [answer, setAnswer] = useState('');
-  const [feedback, setFeedback] = useState<{ correct: boolean; score: number; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ correct: boolean | null; score: number | null; text: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const { data: categories } = useQuery({
@@ -39,7 +39,14 @@ export default function AssessmentsPage() {
     onSuccess: async (result) => {
       const explanation = typeof result.feedback.explanation === 'string'
         ? result.feedback.explanation : '';
-      setFeedback({ correct: result.correct, score: result.score, text: explanation });
+      // Correctness/score are withheld until the attempt completes, so
+      // mid-attempt feedback cannot teach answers for a retake.
+      const revealed = typeof result.score === 'number';
+      setFeedback({
+        correct: revealed ? result.correct : null,
+        score: revealed ? result.score : null,
+        text: explanation,
+      });
       setAttempt(result.attempt);
       if (result.completed) {
         setQuestion(null);
@@ -74,15 +81,21 @@ export default function AssessmentsPage() {
               {start.isPending ? 'Starting…' : 'Start 10-question assessment'}
             </button>
           </div>
-          <p className="mt-3 text-sm text-slate-500">Timed at roughly three minutes per question. Previously mastered questions are skipped where possible.</p>
+          <p className="mt-3 text-sm text-slate-500">Timed at roughly three minutes per question. Questions you have not seen before are served first; repeat questions do not raise verified proficiency. At most 3 attempts per category per 24 hours.</p>
           {attempt?.status === 'completed' && (
             <div className="mt-5 rounded-2xl bg-teal-50 p-4 text-sm text-teal-900">
               <p className="font-semibold">
                 {attempt.category} complete — score {attempt.score_percent}%
               </p>
               <p className="mt-1">
-                Verified topic proficiency:{' '}
-                {Object.entries(attempt.topic_scores).map(([k, v]) => `${k} ${v}/10`).join(' · ')}
+                {Object.keys(attempt.topic_scores).length > 0 ? (
+                  <>Verified topic proficiency:{' '}
+                  {Object.entries(attempt.topic_scores).map(([k, v]) => `${k} ${v}/10`).join(' · ')}</>
+                ) : (
+                  <>No new verified proficiency from this attempt: verified scores
+                  require at least two previously unseen questions per skill, and
+                  repeat questions do not raise verified proficiency.</>
+                )}
               </p>
             </div>
           )}
@@ -104,7 +117,9 @@ export default function AssessmentsPage() {
           {feedback && (
             <div className="mt-4">
               <Notice tone={feedback.correct ? 'success' : 'info'}>
-                {feedback.correct ? 'Correct' : 'Not quite'} (score {feedback.score}). {feedback.text}
+                {feedback.score === null
+                  ? 'Answer recorded. Scores and explanations are shown after the attempt is complete.'
+                  : `${feedback.correct ? 'Correct' : 'Not quite'} (score ${feedback.score}). ${feedback.text}`}
               </Notice>
             </div>
           )}

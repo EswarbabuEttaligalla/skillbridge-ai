@@ -63,12 +63,17 @@ def test_total_questions_clamped_to_available_pool(client, monkeypatch):
 
     monkeypatch.setattr(get_settings(), "sandbox_mode", "disabled")
     h = auth_headers(register_student(client, email="clamp@example.com"))
-    # SQL pool without sandbox: 3 non-SQL questions (2 mcq + 1 concept).
+    # SQL pool without sandbox excludes the sql-type questions; the
+    # requested total is clamped to that servable pool (expanded bank:
+    # 19 servable SQL questions, so a request for 20 clamps to 19).
+    from app.services.seed_data import QUESTIONS
+
+    servable = [q for q in QUESTIONS if q[0] == "SQL" and q[2] not in ("coding", "sql")]
     attempt = _start(client, h, category="SQL", total=20)
-    assert attempt["total_questions"] == 3, attempt
+    assert attempt["total_questions"] == min(20, len(servable)), attempt
     # Finish is reachable: answer all served questions.
     result = None
-    for _ in range(3):
+    for _ in range(attempt["total_questions"]):
         nxt = client.get(f"/api/v1/assessments/attempts/{attempt['id']}/next", headers=h).json()
         q = nxt["question"]
         assert q is not None

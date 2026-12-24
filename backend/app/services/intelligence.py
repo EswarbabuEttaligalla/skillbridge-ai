@@ -27,6 +27,13 @@ from app.services.rag import retrieve_citations
 
 ENGINE = "local-deterministic-nlp"
 
+MENTOR_DISCLAIMER = (
+    "Guidance only, based on your SkillBridge records: this does not "
+    "guarantee a job, placement, interview, internship or admission, and "
+    "coverage/readiness figures are preparation indicators, not "
+    "employment probabilities."
+)
+
 
 def _profile(db: Session, user_id: uuid.UUID) -> StudentProfile | None:
     return db.scalar(select(StudentProfile).where(StudentProfile.user_id == user_id))
@@ -158,6 +165,10 @@ def mentor_plan(db: Session, user: User) -> dict:
                 "action": (
                     f"Study {gap['skill']} ({gap['resource_title']}), then take a "
                     f"{gap['skill']} assessment to verify progress."
+                    if gap["status"] == "not_verified" and gap.get("assessment_available", True)
+                    else f"Study {gap['skill']} ({gap['resource_title']}). No "
+                    f"{gap['skill']} assessment is available on SkillBridge yet, "
+                    "so it cannot be assessment-verified for now."
                     if gap["status"] == "not_verified"
                     else f"Close the {gap['gap']:g}-point {gap['skill']} gap, then reassess."
                 ),
@@ -180,17 +191,39 @@ def mentor_plan(db: Session, user: User) -> dict:
         "weekly_plan": plan,
         "project_recommendations": _project_recommendations(db, user.id, gaps),
         "next_actions": [p["action"] for p in plan],
+        "disclaimer": MENTOR_DISCLAIMER,
     }
 
 
 _INTENTS = [
-    ("gap", ("missing", "gap", "weak", "lacking", "improve")),
-    ("project", ("project", "build", "portfolio")),
-    ("plan", ("plan", "week", "schedule", "routine", "next")),
-    ("interview", ("interview",)),
-    ("career", ("career", "role", "path", "job")),
+    ("guarantee", ("guarantee", "guaranteed", "promise", "promised", "assured", "surely get")),
+    ("gap", ("missing", "gap", "gaps", "weak", "lacking", "improve", "learn next", "study next")),
+    ("project", ("project", "projects", "build", "portfolio")),
+    ("plan", ("plan", "weekly", "week", "schedule", "routine")),
+    ("interview", ("interview", "interviews", "mock")),
+    ("career", ("career", "role", "path", "job", "placement", "placed")),
     ("resume", ("resume", "cv")),
 ]
+
+
+def _detect_intent(q: str) -> str:
+    """Word-boundary, scored intent detection.
+
+    Substring matching misrouted questions ("next" inside "Next.js"
+    triggered the weekly plan; "build" inside unrelated words triggered
+    projects). Intents are scored by matched keyword count; declaration
+    order breaks ties, with guarantee questions always answered first.
+    """
+    import re
+
+    best, best_score = "general", 0
+    for name, words in _INTENTS:
+        score = sum(1 for w in words if re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", q))
+        if name == "guarantee" and score:
+            return "guarantee"
+        if score > best_score:
+            best, best_score = name, score
+    return best
 
 
 def mentor_answer(db: Session, user: User, question: str, history: list[str] | None = None) -> dict:
@@ -200,10 +233,58 @@ def mentor_answer(db: Session, user: User, question: str, history: list[str] | N
     # Context awareness: follow-ups inherit the last intent-bearing turn.
     if len(q.split()) <= 4 and history:
         q = (history[-1] + " " + q).lower()
-    intent = next((name for name, words in _INTENTS if any(w in q for w in words)), "general")
+    intent = _detect_intent(q)
     gaps = ctx["priority_gaps"]
     facts = ctx["verified_facts"]
-    if intent == "gap" and gaps:
+    # Skill-specific questions ("How do I learn Python?") get a
+    # skill-specific answer from the student's own gap/verified records
+    # instead of the generic summary.
+    import re as _re
+
+    known_skills = (
+        [g["skill"] for g in gaps]
+        + [s["skill"] for s in ctx["strengths"]]
+        + sorted(facts["verified_skills"])
+        + ctx["resume_mentioned_skills"]
+    )
+    focus_skill = next(
+        (
+            s
+            for s in dict.fromkeys(known_skills)
+            if _re.search(rf"(?<![a-z0-9+#.]){_re.escape(s.lower())}(?![a-z0-9+#])", q)
+        ),
+        None,
+    )
+    if intent == "guarantee":
+        answer = (
+            "No — SkillBridge cannot guarantee a job, placement, interview, "
+            "internship or admission, and no score here is an employment "
+            f"probability. For {ctx['target_role']}, your verified coverage is "
+            f"{facts['coverage_percent']}% (a preparation indicator). Closing "
+            "your priority gaps and verifying skills with assessments is the "
+            "honest progress available; hiring decisions are made by employers."
+        )
+    elif focus_skill and intent in ("general", "gap", "career"):
+        gap = next((g for g in gaps if g["skill"] == focus_skill), None)
+        verified = facts["verified_skills"].get(focus_skill)
+        if gap:
+            answer = f"{focus_skill} for {ctx['target_role']}: {gap['explanation']}"
+            if gap.get("resource_title"):
+                answer += f" Start with: {gap['resource_title']}."
+        elif verified is not None:
+            answer = (
+                f"{focus_skill} is assessment-verified at {verified:g}/10 and "
+                f"meets your {ctx['target_role']} requirement. Keep it fresh "
+                "with a project or mock interview."
+            )
+        else:
+            answer = (
+                f"{focus_skill} is mentioned in your records but not "
+                "assessment-verified; mentioned is not verified. Verify it "
+                "with an assessment if one is available for that skill."
+            )
+        intent = "skill"
+    elif intent == "gap" and gaps:
         lines = [f"For {ctx['target_role']}, your top verified-evidence gaps are:"]
         lines += [f"- {g['skill']}: {g['explanation']}" for g in gaps[:4]]
         if ctx["resume_mentioned_skills"]:
@@ -264,9 +345,9 @@ def mentor_answer(db: Session, user: User, question: str, history: list[str] | N
         )
     # Strict zero-cost: local owner-scoped retrieval for citations only;
     # no external inference call, no student context leaves the process.
-    citations = retrieve_citations(db, user.id, question)
+    citations = retrieve_citations(db, user.id, question, limit=3)
     return {
-        "answer": answer,
+        "answer": f"{answer}\n\n{MENTOR_DISCLAIMER}",
         "intent": intent,
         "engine": ENGINE,
         "citations": citations,
@@ -274,6 +355,7 @@ def mentor_answer(db: Session, user: User, question: str, history: list[str] | N
         "resume_mentioned_skills": ctx["resume_mentioned_skills"],
         "priority_gaps": gaps[:4],
         "note": ctx["provenance_note"],
+        "disclaimer": MENTOR_DISCLAIMER,
     }
 
 
@@ -351,8 +433,25 @@ def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
     content = [t for t in tokens if t not in _STOPWORDS and len(t) > 2]
     unique_content = set(content)
     diversity = len(unique_content) / len(content) if content else 0.0
-    repetition_detected = len(content) >= 20 and diversity < 0.45
     sentences = [s for s in re.split(r"[.!?\n]+", lowered) if s.strip()]
+
+    # Near-duplicate sentences (digits stripped, so "word1 … word2 …"
+    # template stuffing collapses) count once for scoring and flag
+    # repetition even when numbered filler inflates lexical diversity.
+    def _normalised(sentence: str) -> str:
+        return " ".join(re.sub(r"\d+", "", t) for t in re.findall(r"[a-z0-9+#.]+", sentence))
+
+    unique_sentences = list(dict.fromkeys(_normalised(s) for s in sentences))
+    duplicate_ratio = 1 - len(unique_sentences) / len(sentences) if sentences else 0.0
+    repetition_detected = (len(content) >= 20 and diversity < 0.45) or (
+        len(sentences) >= 4 and duplicate_ratio >= 0.5
+    )
+    deduped_text = ". ".join(unique_sentences)
+    deduped_content = {
+        re.sub(r"\d+", "", t)
+        for t in re.findall(r"[a-z0-9+#.]+", deduped_text)
+        if t not in _STOPWORDS and len(t) > 2
+    }
 
     def concept_terms(concept: str) -> list[str]:
         c = concept.lower()
@@ -384,15 +483,19 @@ def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
                 sent_words = {
                     t for t in re.findall(r"[a-z0-9+#.]+", sentence) if t not in _STOPWORDS and len(t) > 2
                 }
-                # Other rubric concepts do not count as explanatory context:
+                # Rubric concept names do not count as explanatory context:
                 # listing every keyword in one breath earns no credit.
-                concept_words = set(
-                    re.findall(
-                        r"[a-z0-9+#.]+",
-                        " ".join(t for c in concepts for t in concept_terms(c)),
-                    )
+                # (Synonym words do count: "Redis cache", "indexed Postgres
+                # tables" are genuine explanation, not name-dropping.)
+                concept_words = set(re.findall(r"[a-z0-9+#.]+", " ".join(concepts)))
+                # A sentence naming several rubric concepts at once must
+                # explain proportionally more: >=3 distinct non-concept
+                # words per concept it claims to cover, so one stuffed
+                # keyword-salad sentence cannot credit the whole rubric.
+                concepts_in_sentence = sum(
+                    1 for c in concepts if any(re.search(term_pattern(t), sentence) for t in concept_terms(c))
                 )
-                if len(sent_words - concept_words) >= 3:
+                if len(sent_words - concept_words) >= 3 * max(1, concepts_in_sentence):
                     credited = "exact" if term == concept.lower() else f"synonym:{term}"
                     break
             if credited:
@@ -422,20 +525,24 @@ def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
             "when",
             "if",
         )
-        if re.search(term_pattern(w), lowered)
+        if re.search(term_pattern(w), deduped_text)
     )
     explanation = min(
         10.0,
-        0.12 * len(unique_content) + 0.8 * min(len(sentences), 5) + 0.7 * min(markers, 4),
+        0.12 * len(deduped_content) + 0.8 * min(len(unique_sentences), 5) + 0.7 * min(markers, 4),
     )
     if repetition_detected:
-        explanation *= diversity / 0.45
+        explanation *= min(diversity, 0.45) / 0.45
     explanation = round(explanation, 1)
-    structure = 8.0 if markers >= 2 and len(sentences) >= 2 else 6.0 if markers >= 1 else 4.0
+    structure = 8.0 if markers >= 2 and len(unique_sentences) >= 2 else 6.0 if markers >= 1 else 4.0
     if repetition_detected:
         structure = min(structure, 3.0)
+    # Stuffed/repeated answers must not show perfect subscores: coverage-
+    # derived subscores are capped with the overall score (QA 2026-12-24:
+    # repetition flagged yet technical_correctness/completeness were 10.0).
+    subscore_coverage = min(coverage, 4.0) if repetition_detected else coverage
     # Coverage counted once.
-    overall = round(0.55 * coverage + 0.25 * explanation + 0.20 * structure, 1)
+    overall = round(0.55 * subscore_coverage + 0.25 * explanation + 0.20 * structure, 1)
     if repetition_detected:
         overall = min(overall, 4.0)
     if negated and not matched:
@@ -456,18 +563,18 @@ def evaluate_answer_semantic(concepts: list[str], answer: str) -> dict:
             "Repeated keywords were detected and discounted; write distinct "
             "sentences explaining how each concept works."
         )
-    if len(unique_content) < 25:
+    if len(deduped_content) < 25:
         suggestions.append("Expand with a concrete example and the reasoning behind each choice.")
     if structure < 8:
         suggestions.append("Structure: define, explain how it works, give an example, state trade-offs.")
     return {
         "engine": ENGINE,
         "overall": overall,
-        "technical_correctness": coverage,
+        "technical_correctness": subscore_coverage,
         "explanation_quality": explanation,
         "problem_solving_approach": structure,
         "communication_clarity": structure,
-        "completeness": coverage,
+        "completeness": subscore_coverage,
         "matched_concepts": matched,
         "matched_via": via,
         "missing_concepts": missing,

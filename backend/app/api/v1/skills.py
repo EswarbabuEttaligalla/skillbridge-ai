@@ -3,7 +3,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.permissions import ai_rate_limit, get_current_user, require_roles
@@ -33,10 +33,43 @@ from app.services.sandbox import (
     evaluate_sql,
     sandbox_enabled,
 )
-from app.services.seed_data import ASSESSMENT_CATEGORIES, TAXONOMY
+from app.services.seed_data import (
+    ASSESSMENT_CATEGORIES,
+    CODING_TESTS,
+    QUESTIONS,
+    SQL_FIXTURES,
+    TAXONOMY,
+)
 
 router = APIRouter(tags=["skills"])
 student_only = require_roles(Role.student)
+
+# --- Assessment integrity ---------------------------------------------------
+# Retake limit (server-side, any status: abandoned/expired starts still
+# exposed questions, so they count).
+MAX_ATTEMPTS_PER_CATEGORY_24H = 3
+# Verified proficiency is computed ONLY from questions the student had never
+# been served in any earlier attempt ("novel" evidence). Repeat questions
+# still count toward the attempt score, but contribute nothing to verified
+# proficiency, so memorising a bank and retaking cannot inflate it.
+# A skill needs at least this many distinct novel questions in one attempt
+# before any verified proficiency is recorded for it, and the recorded
+# proficiency is capped by how much distinct novel evidence backs it:
+# 2 questions -> at most 6/10, 3 -> 8/10, 4 -> 9/10, 5+ -> 10/10.
+MIN_DISTINCT_NOVEL_QUESTIONS = 2
+_PROFICIENCY_CAP_BY_DISTINCT_NOVEL = {2: 6.0, 3: 8.0, 4: 9.0}
+
+
+def _proficiency_cap(distinct_novel: int) -> float:
+    if distinct_novel >= 5:
+        return 10.0
+    return _PROFICIENCY_CAP_BY_DISTINCT_NOVEL.get(distinct_novel, 0.0)
+
+
+def _evidence_confidence(distinct_novel: int) -> float:
+    if distinct_novel >= 5:
+        return 0.95
+    return {2: 0.7, 3: 0.8, 4: 0.9}.get(distinct_novel, 0.0)
 
 
 @router.get("/skills/taxonomy")
@@ -261,6 +294,86 @@ def _available_pool(db: Session, category: str) -> list[AssessmentQuestion]:
     ]
 
 
+def _ensure_question_bank(db: Session, category: str) -> None:
+    """Insert seed questions for `category` that are missing from the DB.
+
+    ensure_catalogue() seeds only into an empty catalogue, so expanding the
+    seed bank alone would never reach an existing deployment's database.
+    Prompt text is the identity of a seed question; existing rows (including
+    any a migration inserted) are left untouched. On PostgreSQL a
+    transaction-scoped advisory lock serialises concurrent first-starts in
+    the same category so two requests cannot both see a question as missing
+    and insert duplicates (there is no unique constraint on prompt; adding
+    one would need a dedupe migration, deliberately not done here). The
+    lock is released by the commit below / transaction end. SQLite (dev and
+    tests, single writer) needs no lock.
+    """
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": f"skillbridge-question-bank:{category}"},
+        )
+    existing = set(
+        db.scalars(
+            select(AssessmentQuestion.prompt).where(AssessmentQuestion.category == category)
+        )
+    )
+    missing = [q for q in QUESTIONS if q[0] == category and q[4] not in existing]
+    for _category, skill_name, qtype, difficulty, prompt, options, correct, explanation in missing:
+        test_cases: list = []
+        if qtype == "coding":
+            for prefix, tests in CODING_TESTS.items():
+                if prompt.startswith(prefix):
+                    test_cases = tests
+        if qtype == "sql":
+            for key, fixture in SQL_FIXTURES.items():
+                if key in prompt:
+                    test_cases = [fixture]
+        db.add(
+            AssessmentQuestion(
+                category=category,
+                skill_name=skill_name,
+                question_type=qtype,
+                difficulty=difficulty,
+                prompt=prompt,
+                options=list(options),
+                correct_answer=correct,
+                explanation=explanation,
+                test_cases=test_cases,
+            )
+        )
+    if missing:
+        db.commit()
+
+
+def _seen_question_ids(db: Session, user_id: uuid.UUID, exclude_attempt_id: uuid.UUID) -> set:
+    """Questions already exposed to this user in any other attempt.
+
+    Served counts, not just answered: an abandoned attempt still showed the
+    question, so it can no longer provide first-exposure evidence.
+    """
+    served = db.scalars(
+        select(AssessmentServedQuestion.question_id)
+        .join(
+            AssessmentAttempt,
+            AssessmentAttempt.id == AssessmentServedQuestion.attempt_id,
+        )
+        .where(
+            AssessmentAttempt.user_id == user_id,
+            AssessmentAttempt.id != exclude_attempt_id,
+        )
+    )
+    answered = db.scalars(
+        select(AssessmentAnswer.question_id)
+        .join(AssessmentAttempt, AssessmentAttempt.id == AssessmentAnswer.attempt_id)
+        .where(
+            AssessmentAttempt.user_id == user_id,
+            AssessmentAttempt.id != exclude_attempt_id,
+        )
+    )
+    return set(served) | set(answered)
+
+
 @router.post("/assessments/attempts", status_code=status.HTTP_201_CREATED)
 def start_attempt(
     payload: StartAssessmentIn, user: User = Depends(student_only), db: Session = Depends(get_db)
@@ -283,12 +396,13 @@ def start_attempt(
         )
         or 0
     )
-    if recent >= 3:
+    if recent >= MAX_ATTEMPTS_PER_CATEGORY_24H:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             "Assessment limit reached: at most 3 attempts per category per "
             "24 hours. Revise and try again tomorrow.",
         )
+    _ensure_question_bank(db, payload.category)
     # Clamp to the pool that can actually be served (sandbox-disabled
     # deployments exclude coding/SQL), so completion is always reachable.
     pool = _available_pool(db, payload.category)
@@ -310,7 +424,19 @@ def start_attempt(
     return _attempt_out(db, attempt)
 
 
-def _question_out(question: AssessmentQuestion) -> dict:
+def _question_out(question: AssessmentQuestion, attempt_id: uuid.UUID | None = None) -> dict:
+    # Never expose correct_answer, explanation or test_cases before the
+    # attempt is complete. Option order is shuffled server-side per attempt
+    # (stable within an attempt, so re-fetching the current question does
+    # not reshuffle it): the seed bank's stored order puts the correct
+    # option in a predictable position, and a memorised position must not
+    # transfer between attempts. Answers are submitted by option text, so
+    # shuffling does not affect scoring.
+    options = list(question.options or [])
+    if len(options) > 1:
+        seed = f"options:{attempt_id}:{question.id}" if attempt_id else None
+        rng = random.Random(seed) if seed else random.SystemRandom()
+        rng.shuffle(options)
     return {
         "id": str(question.id),
         "category": question.category,
@@ -318,7 +444,7 @@ def _question_out(question: AssessmentQuestion) -> dict:
         "question_type": question.question_type,
         "difficulty": question.difficulty,
         "prompt": question.prompt,
-        "options": question.options,
+        "options": options,
     }
 
 
@@ -347,58 +473,87 @@ def next_question(attempt_id: uuid.UUID, user: User = Depends(student_only), db:
     if served_unanswered:
         question = db.get(AssessmentQuestion, served_unanswered[0].question_id)
         if question is not None:
-            return {"attempt": _attempt_out(db, attempt), "question": _question_out(question)}
-    # Avoid re-testing mastered questions: skip questions answered correctly
-    # in earlier attempts at the same or higher difficulty.
-    mastered = set()
-    prior = db.execute(
-        select(AssessmentAnswer, AssessmentQuestion)
-        .join(AssessmentQuestion, AssessmentQuestion.id == AssessmentAnswer.question_id)
-        .join(AssessmentAttempt, AssessmentAttempt.id == AssessmentAnswer.attempt_id)
-        .where(
-            AssessmentAttempt.user_id == user.id,
-            AssessmentAnswer.is_correct.is_(True),
-            AssessmentAttempt.id != attempt.id,
-        )
-    ).all()
-    for answer, question in prior:
-        if question.difficulty >= attempt.current_difficulty:
-            mastered.add(answer.question_id)
-    pool = [
-        q
-        for q in db.scalars(
-            select(AssessmentQuestion).where(
-                AssessmentQuestion.category == attempt.category, AssessmentQuestion.is_active.is_(True)
-            )
-        )
-        if q.id not in answered_ids
-        and q.id not in mastered
-        and (sandbox_enabled() or q.question_type not in ("coding", "sql"))
-    ]
-    if not pool:
-        pool = [
-            q
-            for q in db.scalars(
-                select(AssessmentQuestion).where(
-                    AssessmentQuestion.category == attempt.category,
-                    AssessmentQuestion.is_active.is_(True),
-                )
-            )
-            if q.id not in answered_ids and (sandbox_enabled() or q.question_type not in ("coding", "sql"))
-        ]
+            return {
+                "attempt": _attempt_out(db, attempt),
+                "question": _question_out(question, attempt.id),
+            }
+    _ensure_question_bank(db, attempt.category)
+    pool = [q for q in _available_pool(db, attempt.category) if q.id not in answered_ids]
     if not pool:
         return {"attempt": _attempt_out(db, attempt), "question": None}
-    pool.sort(key=lambda q: (abs(q.difficulty - attempt.current_difficulty), q.difficulty))
-    closest = [
+    # Exposure tiers, strictest first: never-served questions always win
+    # over repeats, whatever their difficulty. (The previous logic only
+    # skipped previously-correct questions at >= current difficulty and
+    # fell back to the full pool when that emptied, so a retake of a small
+    # bank re-served memorised questions.) Seen-but-not-yet-correct comes
+    # before seen-and-correct, which is served only when nothing else is
+    # left; repeats never raise verified proficiency (see
+    # _complete_attempt).
+    seen_ids = _seen_question_ids(db, user.id, attempt.id)
+    prior_correct_ids = set(
+        db.scalars(
+            select(AssessmentAnswer.question_id)
+            .join(AssessmentAttempt, AssessmentAttempt.id == AssessmentAnswer.attempt_id)
+            .where(
+                AssessmentAttempt.user_id == user.id,
+                AssessmentAttempt.id != attempt.id,
+                AssessmentAnswer.is_correct.is_(True),
+            )
+        )
+    )
+    candidates = [q for q in pool if q.id not in seen_ids]
+    if not candidates:
+        candidates = [q for q in pool if q.id not in prior_correct_ids]
+    if not candidates:
+        candidates = pool
+    # Balance skills within the attempt (multi-skill categories such as
+    # Backend/Frontend): prefer skills with the fewest questions already
+    # served in this attempt, so evidence is spread across skills instead
+    # of concentrating on whichever skill random choice favours.
+    served_ids = {
+        row.question_id
+        for row in db.scalars(
+            select(AssessmentServedQuestion).where(
+                AssessmentServedQuestion.attempt_id == attempt.id
+            )
+        )
+    }
+    in_attempt = {
+        q.id: q
+        for q in db.scalars(
+            select(AssessmentQuestion).where(
+                AssessmentQuestion.id.in_(answered_ids | served_ids)
+            )
+        )
+    } if (answered_ids | served_ids) else {}
+    skill_counts: dict[str, int] = {}
+    for q in in_attempt.values():
+        skill_counts[q.skill_name] = skill_counts.get(q.skill_name, 0) + 1
+    fewest = min(skill_counts.get(q.skill_name, 0) for q in candidates)
+    candidates = [q for q in candidates if skill_counts.get(q.skill_name, 0) == fewest]
+    # Type diversity: an attempt of pure MCQs is guessable (25% per item).
+    # Once two answers are in, keep at least ~40% non-MCQ questions when
+    # the candidate pool offers them.
+    answered_types = [in_attempt[qid].question_type for qid in answered_ids if qid in in_attempt]
+    if len(answered_types) >= 2:
+        non_mcq_share = sum(1 for t in answered_types if t != "mcq") / len(answered_types)
+        non_mcq = [q for q in candidates if q.question_type != "mcq"]
+        if non_mcq_share < 0.4 and non_mcq:
+            candidates = non_mcq
+    # Adaptive difficulty with real randomisation: keep questions within
+    # one step of the closest available difficulty, then choose with the
+    # system RNG. (The previous seed, attempt id + answer count, was
+    # computable by the client, which knows its own attempt id.)
+    closest_distance = min(abs(q.difficulty - attempt.current_difficulty) for q in candidates)
+    candidates = [
         q
-        for q in pool
-        if abs(q.difficulty - attempt.current_difficulty)
-        == abs(pool[0].difficulty - attempt.current_difficulty)
+        for q in candidates
+        if abs(q.difficulty - attempt.current_difficulty) <= closest_distance + 1
     ]
-    question = random.Random(str(attempt.id) + str(len(answered_ids))).choice(closest)
+    question = random.SystemRandom().choice(candidates)
     db.add(AssessmentServedQuestion(attempt_id=attempt.id, question_id=question.id))
     db.commit()
-    return {"attempt": _attempt_out(db, attempt), "question": _question_out(question)}
+    return {"attempt": _attempt_out(db, attempt), "question": _question_out(question, attempt.id)}
 
 
 def _evaluate(question: AssessmentQuestion, answer: str) -> tuple[bool, float, dict]:
@@ -529,12 +684,21 @@ def submit_answer(
     db.commit()
     db.refresh(attempt)
     if not completed:
-        feedback = {
-            k: v
-            for k, v in feedback.items()
-            if k not in ("explanation", "expected_concepts", "missing_concepts", "negated_concepts")
+        # Withhold correctness, score and all feedback until the attempt
+        # is complete. Per-answer feedback is an oracle: it previously
+        # returned correct/score plus matched rubric concepts (and, for
+        # SQL/coding, sandbox results including expected rows), teaching
+        # the answers for a retake of the same small bank.
+        return {
+            "correct": None,
+            "score": None,
+            "feedback": {
+                "note": "Answers, scores and explanations are shown after "
+                "the attempt is complete."
+            },
+            "attempt": _attempt_out(db, attempt),
+            "completed": False,
         }
-        feedback["note"] = "Explanations are shown after the attempt is complete."
     return {
         "correct": correct,
         "score": score,
@@ -555,17 +719,37 @@ def _complete_attempt(db: Session, attempt: AssessmentAttempt, answers: list) ->
     attempt.score_percent = round(100 * total_score / max(1, attempt.total_questions), 1)
     attempt.status = "completed"
     attempt.completed_at = datetime.now(UTC)
+    # Verified proficiency from novel evidence only: a question the student
+    # was already served in another attempt (answered or not) is excluded,
+    # however well it is answered now. Previously every answered question
+    # averaged in and record_evidence kept the maximum, so retaking a
+    # 3-6 question bank after seeing feedback ratcheted verified
+    # proficiency from near-zero to near-perfect with no new evidence.
+    seen_ids = _seen_question_ids(db, attempt.user_id, attempt.id)
     by_skill: dict[str, list[float]] = {}
+    novel_ids_by_skill: dict[str, set] = {}
+    repeat_by_skill: dict[str, int] = {}
     for answer in answers:
         question = questions[answer.question_id]
+        if answer.question_id in seen_ids:
+            repeat_by_skill[question.skill_name] = repeat_by_skill.get(question.skill_name, 0) + 1
+            continue
         # Difficulty ceiling 6-10 (5 + difficulty): a perfect score at the
         # starting difficulty 3 evidences 8/10, so verified proficiency is
         # never capped below the maximum role requirement (8) by formula.
         ceiling = 5 + max(1, min(5, question.difficulty))
         by_skill.setdefault(question.skill_name, []).append(answer.score * ceiling)
+        novel_ids_by_skill.setdefault(question.skill_name, set()).add(answer.question_id)
     topic_scores = {}
     for skill_name, values in by_skill.items():
-        proficiency = round(sum(values) / len(values), 2)
+        distinct_novel = len(novel_ids_by_skill[skill_name])
+        if distinct_novel < MIN_DISTINCT_NOVEL_QUESTIONS:
+            # Too little distinct first-exposure evidence to verify a
+            # skill (previously a single MCQ could record 8/10 verified).
+            continue
+        proficiency = round(
+            min(sum(values) / len(values), _proficiency_cap(distinct_novel)), 2
+        )
         topic_scores[skill_name] = proficiency
         record_evidence(
             db,
@@ -576,10 +760,17 @@ def _complete_attempt(db: Session, attempt: AssessmentAttempt, answers: list) ->
             source_ref=f"assessment:{attempt.id}",
             evidence={
                 "category": attempt.category,
-                "questions": len(values),
+                "questions": len(values) + repeat_by_skill.get(skill_name, 0),
+                "distinct_novel_questions": distinct_novel,
+                "repeat_questions_excluded": repeat_by_skill.get(skill_name, 0),
+                "proficiency_cap": _proficiency_cap(distinct_novel),
+                "rule": "Verified proficiency uses only questions never "
+                "served in an earlier attempt, requires at least "
+                f"{MIN_DISTINCT_NOVEL_QUESTIONS} distinct such questions "
+                "per skill, and is capped by that distinct count.",
                 "attempt_score_percent": attempt.score_percent,
             },
-            confidence=0.95 if len(values) >= 3 else 0.8,
+            confidence=_evidence_confidence(distinct_novel),
         )
     attempt.topic_scores = topic_scores
     svc.audit(
@@ -589,6 +780,8 @@ def _complete_attempt(db: Session, attempt: AssessmentAttempt, answers: list) ->
         str(attempt.id),
         category=attempt.category,
         score=attempt.score_percent,
+        distinct_novel_questions=sum(len(v) for v in novel_ids_by_skill.values()),
+        repeat_questions_excluded=sum(repeat_by_skill.values()),
     )
 
 

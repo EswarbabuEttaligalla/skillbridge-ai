@@ -105,14 +105,18 @@ def generate_roadmap(payload: RoadmapIn, user: User = Depends(student_only), db:
     )
     db.add(roadmap)
     db.flush()
-    # One focus skill per week, sized to declared hours: gap points drive
-    # estimated effort, capped so no week exceeds the student's capacity.
+    # One focus skill per week, sized to declared hours. The week's task
+    # hours must sum to at most weekly_hours: fixed minimums plus an
+    # extra 0.5h assessment previously overran every budget (5.0h planned
+    # for a 2h/week student, 8.5h for 8h/week — QA 2026-12-24).
     week = 1
     for item in gaps[:12]:
         skill = item["skill"]
-        learn_hours = max(2.0, round(weekly_hours * 0.45, 1))
-        practise_hours = max(1.5, round(weekly_hours * 0.35, 1))
-        project_hours = max(1.0, round(weekly_hours - learn_hours - practise_hours, 1))
+        practise_hours = round(weekly_hours * 0.30, 1)
+        project_hours = round(weekly_hours * 0.20, 1)
+        assess_hours = round(weekly_hours * 0.10, 1)
+        learn_hours = round(weekly_hours - practise_hours - project_hours - assess_hours, 1)
+        assessable = item.get("assessment_available", True)
         tasks = [
             (
                 "learn",
@@ -132,7 +136,14 @@ def generate_roadmap(payload: RoadmapIn, user: User = Depends(student_only), db:
                 project_hours,
                 DAY_LABELS[2],
             ),
-            ("assess", f"Reassess {skill} to verify progress", 0.5, DAY_LABELS[3]),
+            (
+                "assess" if assessable else "review",
+                f"Reassess {skill} to verify progress"
+                if assessable
+                else f"Review {skill} progress (no SkillBridge {skill} assessment available yet)",
+                assess_hours,
+                DAY_LABELS[3],
+            ),
         ]
         for task_type, title, hours, day in tasks:
             db.add(
@@ -178,6 +189,13 @@ def update_task(
     roadmap = db.get(Roadmap, task.roadmap_id) if task else None
     if not task or not roadmap or roadmap.user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Roadmap task not found")
+    if roadmap.status != "active":
+        # Superseded roadmaps are history; mutating their tasks rewrites
+        # progress the current roadmap no longer reflects.
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This roadmap has been superseded; only tasks on the active roadmap can be updated",
+        )
     task.status = payload.status
     task.completed_at = datetime.now(UTC) if payload.status == "completed" else None
     db.commit()
@@ -223,6 +241,28 @@ def interview_categories(user: User = Depends(student_only)):
     return {"categories": sorted(INTERVIEW_BANK.keys())}
 
 
+def select_interview_questions(bank: list[dict], count: int, seen_prompts: list[str]) -> list[dict]:
+    """Rotate through the bank instead of always serving bank[:count].
+
+    Unseen questions come first; when the (small) bank is exhausted the
+    order rotates by how many questions the student has already seen, so
+    consecutive sessions are not identical repeats.
+    """
+    seen = set(seen_prompts)
+    unseen = [item for item in bank if item["prompt"] not in seen]
+    if len(unseen) >= count:
+        return unseen[:count]
+    offset = len(seen_prompts) % len(bank) if bank else 0
+    rotated = bank[offset:] + bank[:offset]
+    chosen = list(unseen)
+    for item in rotated:
+        if len(chosen) >= count:
+            break
+        if item not in chosen:
+            chosen.append(item)
+    return chosen[:count]
+
+
 @router.post("/interviews", status_code=status.HTTP_201_CREATED)
 def start_interview(
     payload: StartInterviewIn, user: User = Depends(student_only), db: Session = Depends(get_db)
@@ -233,6 +273,17 @@ def start_interview(
     if not bank:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown interview category")
     count = {"easy": 2, "medium": 3, "hard": 4}[payload.difficulty]
+    prior_ids = db.scalars(
+        select(Interview.id).where(Interview.user_id == user.id, Interview.category == payload.category)
+    ).all()
+    seen_prompts = (
+        db.scalars(
+            select(InterviewQuestion.prompt).where(InterviewQuestion.interview_id.in_(prior_ids))
+        ).all()
+        if prior_ids
+        else []
+    )
+    selected = select_interview_questions(bank, count, list(seen_prompts))
     interview = Interview(
         user_id=user.id,
         category=payload.category,
@@ -241,7 +292,7 @@ def start_interview(
     )
     db.add(interview)
     db.flush()
-    for position, item in enumerate(bank[:count]):
+    for position, item in enumerate(selected):
         db.add(
             InterviewQuestion(
                 interview_id=interview.id,

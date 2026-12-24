@@ -225,25 +225,54 @@ def refresh_knowledge(db: Session, user_id: uuid.UUID, force: bool = False) -> N
     db.commit()
 
 
+# Citations below this cosine relevance are noise (a single generic word
+# such as "learn" matching every learning-resource chunk), not evidence.
+MIN_RELEVANCE = 0.05
+
+
 def retrieve(db: Session, user_id: uuid.UUID, query: str, limit: int = 5) -> list[dict]:
     refresh_knowledge(db, user_id)
-    query_vector = embed(query)
     chunks = db.scalars(
         select(KnowledgeChunk).where(
             or_(KnowledgeChunk.owner_id.is_(None), KnowledgeChunk.owner_id == user_id)
         )
     ).all()
+    # IDF weighting: terms present in most chunks ("learn", "resource",
+    # "assessment", "verify") carry almost no signal about which chunk is
+    # relevant; without IDF they produced arbitrary, noisy citations.
+    doc_freq: Counter = Counter()
+    for chunk in chunks:
+        doc_freq.update((chunk.embedding or {}).keys())
+    total = len(chunks)
+
+    def idf(term: str) -> float:
+        return math.log((total + 1) / (doc_freq.get(term, 0) + 1)) + 1
+
+    query_vector = {term: value * idf(term) for term, value in embed(query).items()}
     scored = []
     for chunk in chunks:
-        score = _cosine(query_vector, chunk.embedding or {})
+        chunk_vector = {term: value * idf(term) for term, value in (chunk.embedding or {}).items()}
+        score = _cosine(query_vector, chunk_vector)
         # Small boost for the student's own records on personal questions.
         if chunk.owner_id == user_id and any(
             w in query.lower() for w in ("my", "i ", "me", "next", "why", "missing")
         ):
             score *= 1.25
-        if score > 0:
+        if score >= MIN_RELEVANCE:
             scored.append((score, chunk))
     scored.sort(key=lambda x: -x[0])
+    if scored:
+        # Prune the weak tail relative to the best match, and never cite
+        # the same source twice.
+        floor = max(MIN_RELEVANCE, 0.35 * scored[0][0])
+        seen: set = set()
+        pruned = []
+        for score, chunk in scored:
+            key = (chunk.source_type, chunk.source_ref, chunk.title)
+            if score >= floor and key not in seen:
+                seen.add(key)
+                pruned.append((score, chunk))
+        scored = pruned
     return [
         {
             "title": c.title,
@@ -301,7 +330,9 @@ def answer_question(db: Session, user_id: uuid.UUID, question: str) -> dict:
         "grounded": True,
         "engine": engine,
         "note": "Personal citations come from your records; catalogue citations are "
-        "general guidance. No other student's data is ever retrieved.",
+        "general guidance. No other student's data is ever retrieved. Guidance "
+        "only: nothing here guarantees a job, placement, interview, internship "
+        "or admission.",
     }
 
 

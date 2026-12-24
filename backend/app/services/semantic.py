@@ -50,7 +50,17 @@ SYNONYM_PHRASES: dict[str, str] = {
     "test automation": "Testing",
     "data visualisation": "Data Analysis",
     "data visualization": "Data Analysis",
-    "dashboards": "Data Analysis",
+    # Bare "dashboard(s)" is NOT Data Analysis evidence: frontend/admin/
+    # monitoring dashboards are ordinary UI work (JD false positive,
+    # QA 2026-12-24). Only analytics-qualified dashboard phrases imply it.
+    "analytics dashboards": "Data Analysis",
+    "analytics dashboard": "Data Analysis",
+    "data dashboards": "Data Analysis",
+    "data dashboard": "Data Analysis",
+    "reporting dashboards": "Data Analysis",
+    "reporting dashboard": "Data Analysis",
+    "business intelligence dashboards": "Data Analysis",
+    "business intelligence dashboard": "Data Analysis",
     "caching": "Redis",
     "in-memory cache": "Redis",
     "document database": "MongoDB",
